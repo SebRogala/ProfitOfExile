@@ -381,7 +381,7 @@
 											{#if pendingRefresh}
 												{#if refreshProgress === 'waiting' && refreshWaitSecs > 0}
 													<Tooltip text="Waiting for your trade rate limit"><span class="listings-wait">Waiting {Math.ceil(refreshWaitSecs)}s</span></Tooltip>
-												{:else}{refreshProgress === 'queued' ? 'Queued' : 'Fetching'}{/if}
+												{:else}<span class="listings-fetching">{refreshProgress === 'queued' ? 'Queued' : 'Fetching'}</span>{/if}
 											{:else}{listingsAge()}{/if}
 										</span></span>
 										{#if !listingsLoading && showHeaderRefresh}
@@ -391,6 +391,7 @@
 										{/if}
 									</div>
 								</div>
+								<div aria-live="polite">{#if refreshNotice}<div class="trade-error-reason">{refreshNotice}</div>{/if}</div>
 								{#if listingsLoading}
 									<div class="listing-state">Loading listings…</div>
 								{:else if listingsError}
@@ -398,15 +399,14 @@
 								{:else if expandedListings.length === 0}
 									<div class="listing-state">{listingsLive ? 'No listings on trade' : 'No recent listings'}</div>
 									{#if !listingsLive}
-										<Tooltip text={refreshTooltip}><button class="trade-action-btn trade-fetch-btn" class:trade-refresh-error={!!refreshNotice}
+										<div class="trade-empty"><Tooltip text={refreshTooltip}><button class="trade-action-btn trade-fetch-btn" class:trade-refresh-error={!!refreshNotice}
 											disabled={!ssot.league || !!pendingRefresh} aria-busy={!!pendingRefresh} onclick={refreshListings}>
 											{#if pendingRefresh}<span class="listings-btn-spinner" aria-hidden="true"></span>{:else}&#8635;{/if} Fetch listings
-										</button></Tooltip>
+										</button></Tooltip></div>
 									{/if}
 								{:else}
 									<TradeListings rows={expandedListings.map(toListingRow)} />
 								{/if}
-								<div aria-live="polite">{#if refreshNotice}<div class="trade-error-reason">{refreshNotice}</div>{/if}</div>
 							</section>
 							</div>
 						</div>
@@ -637,15 +637,20 @@
 	.listings-meta { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 	.trade-cache-age { color: var(--color-lab-text-muted, #888); font-size: 0.75rem; font-weight: 400; text-transform: none; letter-spacing: normal; white-space: nowrap; }
 	.listings-wait { color: var(--color-lab-yellow); }
-	.trade-action-btn { background: rgba(42, 45, 55, 0.6); border: 1px solid var(--color-lab-border); color: var(--color-lab-text-secondary); padding: 4px 8px; font-size: 0.75rem; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; font-family: inherit; line-height: 1.4; }
+	.listings-fetching { color: var(--color-lab-text-secondary); }
+	.recent-listings .eyebrow { min-height: 26px; }
+	.trade-action-btn { background: rgba(42, 45, 55, 0.6); border: 1px solid var(--color-lab-border); color: var(--color-lab-text-secondary); padding: 4px 8px; font-size: 0.75rem; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-family: inherit; line-height: 1.4; }
 	.trade-action-btn:hover:enabled { color: var(--color-lab-text); border-color: var(--color-lab-text-secondary); }
-	.trade-action-btn:disabled { cursor: default; opacity: 0.5; }
+	.trade-action-btn:disabled { cursor: default; }
+	.trade-action-btn:disabled:not([aria-busy='true']) { opacity: 0.5; }
 	.recent-listings .trade-action-btn:focus-visible { outline: 1px solid var(--color-lab-blue); outline-offset: 2px; }
-	.trade-fetch-btn { margin-top: 8px; }
+	.trade-empty { padding: 6px 0; }
+	.trade-fetch-btn { font-size: 0.8125rem; padding: 5px 14px; }
 	.trade-refresh-error { color: var(--color-lab-red); border-color: rgba(239, 68, 68, 0.6); background: rgba(239, 68, 68, 0.2); }
 	.trade-error-reason { margin-top: 6px; padding: 5px 8px; font-size: 0.75rem; color: #fca5a5; background: rgba(239, 68, 68, 0.1); border-left: 3px solid var(--color-lab-red); }
-	.listings-btn-spinner { width: 10px; height: 10px; border: 1px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: listings-spin 0.8s linear infinite; }
-	@keyframes listings-spin { to { transform: rotate(360deg); } }
+	.listings-btn-spinner { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--color-lab-border); border-top-color: var(--color-lab-text-secondary); border-radius: 50%; transform: rotate(45deg); margin: 2px 1px; animation: listings-spin 0.8s linear infinite; }
+	.trade-fetch-btn .listings-btn-spinner { margin: 0 4px 0 0; }
+	@keyframes listings-spin { to { transform: rotate(405deg); } }
 	@container (max-width: 640px) { .history-listings { grid-template-columns: minmax(0, 1fr); } }
 	.hist-grid { display: grid; grid-template-columns: 52px auto 18px auto 1fr auto; column-gap: 10px; row-gap: 6px; align-items: center; margin-top: 8px; }
 	.hist-time { color: var(--color-lab-text); font-weight: 600; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
