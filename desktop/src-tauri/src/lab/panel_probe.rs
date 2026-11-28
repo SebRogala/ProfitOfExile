@@ -196,5 +196,22 @@ mod tests {
             assert!(probe(&frame, &crate::ssot::placements_for(None).lab).is_some(),
                 "the gem picker must be recognised with the options list legible behind it");
         }
+
+        // keep:regression (POE-526, Operator-reported): with the controller UI the Font's
+        // CONFIRM is an orange plate with an RB glyph, not the grey KBM one, and the gem
+        // pick went undetected with correct Manual gem slots. Fixture: the Operator's
+        // 3440x1440 controller capture (2026-11-28), rect (x 2050, y 525, w 470, h 430)
+        // cropped losslessly; slots are the Manual-equivalent 65 px icon squares on the
+        // 134 px slot pitch, in crop coordinates.
+        #[test]
+        fn controller_ui_gem_pick_matches() {
+            let mut frame = frame();
+            frame.image = image::load_from_memory(
+                include_bytes!("../../tests/fixtures/lab/font-gems-controller-3440x1440-crop.png")).unwrap();
+            let mut lab = crate::ssot::placements_for(None).lab;
+            lab.gem_slots = [[70, 236, 65, 65], [204, 236, 65, 65], [338, 236, 65, 65]];
+            assert!(probe(&frame, &lab).is_some(),
+                "the controller-UI gem pick must be recognised");
+        }
     }
 }
