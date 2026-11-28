@@ -4,7 +4,7 @@
  */
 
 export function tradeSearchBase(league: string): string {
-	return '';
+	return `https://www.pathofexile.com/trade/search/${encodeURIComponent(league)}`;
 }
 
 /**
@@ -73,7 +73,7 @@ export function cheapestCorruptedTradeUrl(color: string, isTransfigured: boolean
 		sort: { price: 'asc' },
 	};
 
-	return `https://www.pathofexile.com/trade/search/${encodeURIComponent(league)}?q=${encodeURIComponent(JSON.stringify(q))}`;
+	return `${tradeSearchBase(league)}?q=${encodeURIComponent(JSON.stringify(q))}`;
 }
 
 /**
@@ -104,7 +104,7 @@ export function baseGemTradeUrl(name: string, variant: string, league?: string |
 		},
 		sort: { price: 'asc' },
 	};
-	return `https://www.pathofexile.com/trade/search/${encodeURIComponent(league)}?q=${encodeURIComponent(JSON.stringify(q))}`;
+	return `${tradeSearchBase(league)}?q=${encodeURIComponent(JSON.stringify(q))}`;
 }
 
 /**
@@ -143,7 +143,7 @@ export function buyBaseUrl(variant: string, color: string, league?: string | nul
 		},
 		sort: { price: 'asc' },
 	};
-	return `https://www.pathofexile.com/trade/search/${encodeURIComponent(league)}?q=${encodeURIComponent(JSON.stringify(q))}`;
+	return `${tradeSearchBase(league)}?q=${encodeURIComponent(JSON.stringify(q))}`;
 }
 
 /** GCP recipe input: level 20+, uncorrupted, with unrestricted quality. */
@@ -161,7 +161,7 @@ export function baseGemNoQualityUrl(gemName: string, league?: string | null): st
 		},
 		sort: { price: 'asc' },
 	};
-	return `https://www.pathofexile.com/trade/search/${encodeURIComponent(league)}?q=${encodeURIComponent(JSON.stringify(q))}`;
+	return `${tradeSearchBase(league)}?q=${encodeURIComponent(JSON.stringify(q))}`;
 }
 
 /**
@@ -181,5 +181,5 @@ export function exceptionalSupportTradeUrl(league?: string | null): string | nul
 		},
 		sort: { price: 'asc' },
 	};
-	return `https://www.pathofexile.com/trade/search/${encodeURIComponent(league)}?q=${encodeURIComponent(JSON.stringify(q))}`;
+	return `${tradeSearchBase(league)}?q=${encodeURIComponent(JSON.stringify(q))}`;
 }

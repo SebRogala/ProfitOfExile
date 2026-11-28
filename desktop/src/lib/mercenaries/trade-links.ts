@@ -16,6 +16,7 @@
  * Distinct from `lib/trade-utils.ts`, which builds gem searches.
  */
 
+import { tradeSearchBase } from '../trade-utils';
 import type { MercFilterEntry, MercFilterGroup, MercRuleset } from './rulesets';
 
 /** The league + hash pair identifying one GGG saved search. */
@@ -49,7 +50,7 @@ export interface MercAuthoredQuery {
  * on purpose: guessing would silently point at a different market.
  */
 export function savedSearchUrl(savedSearch: MercSavedSearch): string {
-	return `https://www.pathofexile.com/trade/search/${encodeURIComponent(savedSearch.league)}/${savedSearch.hash}`;
+	return `${tradeSearchBase(savedSearch.league)}/${savedSearch.hash}`;
 }
 
 // Anonymous GET /api/trade/search/<league>/<hash> returned "Resource not found"
@@ -223,5 +224,5 @@ export function rulesetQuery(ruleset: MercRuleset, flips?: QueryFlips): TradeQue
  */
 export function derivedSearchUrl(league: string, query: TradeQuery): string {
 	const body = JSON.stringify({ query });
-	return `https://www.pathofexile.com/trade/search/${encodeURIComponent(league)}?q=${encodeURIComponent(body)}`;
+	return `${tradeSearchBase(league)}?q=${encodeURIComponent(body)}`;
 }
