@@ -1,4 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
+import { refreshRecentListings } from './tradeApi';
+import type { TradeLookupResult } from './trade-types';
 import {
 	hasTradeListings,
 	isSource,
@@ -141,5 +144,35 @@ describe('hasTradeListings', () => {
 	/** Go serialises a nil slice as `null`; that is the same empty search. */
 	it('is false for a lookup whose listings came back null', () => {
 		expect(hasTradeListings({ listings: null })).toBe(false);
+	});
+});
+
+
+const rate = vi.hoisted(() => ({ current: null as number | null }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('./stores/divine-rate.svelte', () => ({ currentDivineRate: () => rate.current }));
+
+beforeEach(() => vi.mocked(invoke).mockReset());
+
+describe('POE-522 native recent listings adapter', () => {
+	it.each([
+		{ variant: '20/20', rateValue: null, tradeVariant: '20/20', mode: undefined },
+		{ variant: '20/20', rateValue: 230, tradeVariant: '20/20', mode: undefined },
+		{ variant: '21/23c', rateValue: null, tradeVariant: '21/23', mode: 'dedication' },
+		{ variant: '21/23c', rateValue: 230, tradeVariant: '21/23', mode: 'dedication' }
+	])('keep:critical: $variant at rate $rateValue uses its native market; a crossed market silently misprices a sale', async ({ variant, rateValue, tradeVariant, mode }) => {
+		rate.current = rateValue;
+		const result: TradeLookupResult = {
+			gem: 'Cleave of Rage', variant: tradeVariant, league: 'Probe League', total: 1,
+			priceFloor: 41, priceCeiling: 41, priceSpread: 0, medianTop10: 41, medianTop3: 41,
+			listings: [{ price: 41, currency: 'chaos', chaosPrice: 41, indexedAt: '2026-11-28T11:59:00Z', gemLevel: 21, gemQuality: 23, corrupted: !!mode }],
+			divinePrice: rateValue ?? 0, tradeUrl: '', fetchedAt: '2026-11-28T12:00:00Z',
+			signals: { sellerConcentration: 'NORMAL', cheapestStaleness: 'FRESH', priceOutlier: false, uniqueAccounts: 1 }
+		};
+		vi.mocked(invoke).mockResolvedValue(result);
+		expect(await refreshRecentListings('Cleave of Rage', variant)).toEqual(result);
+		expect(invoke).toHaveBeenCalledExactlyOnceWith('trade_lookup', {
+			gem: 'Cleave of Rage', variant: tradeVariant, divineRate: rateValue ?? undefined, mode
+		});
 	});
 });

@@ -12,11 +12,25 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import type { GemPlay, SignalTransition } from '$lib/api';
 import type { TradeListingDetail, TradeLookupResult } from '$lib/trade-types';
 import { invoke } from '@tauri-apps/api/core';
+import type { TradeQueueEvent } from '$lib/tradeApi';
 
 const history = vi.hoisted(() => ({ fetch: vi.fn<(name: string, variant: string) => Promise<SignalTransition[]>>() }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
-vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
+const queue = vi.hoisted(() => ({
+	listeners: new Set<(event: { payload: unknown }) => void>(),
+	stops: [] as ReturnType<typeof vi.fn>[],
+	defer: false,
+	resolve: null as (() => void) | null
+}));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async (name: string, callback: (event: { payload: unknown }) => void) => {
+	if (name !== 'trade-queue') return () => {};
+	queue.listeners.add(callback);
+	const stop = vi.fn(() => queue.listeners.delete(callback));
+	queue.stops.push(stop);
+	if (queue.defer) await new Promise<void>((resolve) => { queue.resolve = resolve; });
+	return stop;
+}) }));
 vi.mock('$lib/api', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/api')>()),
 	fetchSignalHistory: history.fetch
@@ -602,6 +616,301 @@ describe('POE-519 desktop expanded cached listings', () => {
 			expect(listingPairs(expanded)).toEqual(['44c9mago']);
 		}
 		expect(listingsOf(expanded)?.textContent ?? '').not.toMatch(/999|Loading|unavailable/i);
+	});
+});
+
+function deferredNative() {
+	let resolve!: (result: TradeLookupResult) => void;
+	let reject!: (reason: Error) => void;
+	const promise = new Promise<TradeLookupResult>((yes, no) => { resolve = yes; reject = no; });
+	return { promise, resolve, reject };
+}
+
+function refreshButton(expanded: Element): HTMLButtonElement {
+	const button = listingsOf(expanded)?.querySelector<HTMLButtonElement>('button[aria-label="Refresh listings"], button.trade-fetch-btn');
+	expect(button, 'Recent listings must offer its native refresh/fetch control').toBeTruthy();
+	return button!;
+}
+
+function cacheAge(minutes = 14): TradeLookupResult {
+	return { ...lookupResult(), fetchedAt: new Date(NOW.getTime() - minutes * 60_000).toISOString() };
+}
+
+function ageOf(expanded: Element): string {
+	return listingsOf(expanded)?.querySelector('.trade-cache-age')?.textContent?.trim() ?? '';
+}
+
+async function emitQueue(event: TradeQueueEvent): Promise<void> {
+	for (const callback of queue.listeners) callback({ payload: event });
+	await settle();
+}
+
+function liveRegions(expanded: Element): HTMLElement[] {
+	return [...listingsOf(expanded)!.querySelectorAll<HTMLElement>('[aria-live="polite"]')];
+}
+
+describe('POE-522 desktop native listings refresh', () => {
+	beforeEach(() => {
+		history.fetch.mockResolvedValue([]);
+		lookup.mockResolvedValue(Response.json(cacheAge()));
+		vi.mocked(invoke).mockReset();
+		vi.mocked(invoke).mockResolvedValue(null);
+		queue.listeners.clear();
+		queue.stops = [];
+		queue.defer = false;
+		queue.resolve = null;
+	});
+
+	afterEach(() => {
+		queue.resolve?.();
+		queue.defer = false;
+		vi.mocked(invoke).mockReset();
+		vi.mocked(invoke).mockResolvedValue(null);
+	});
+
+	it('keep:happy: POE-522 cached refresh preserves its control until the cheapest three fresh offers replace the cache', async () => {
+		const pending = deferredNative();
+		vi.mocked(invoke).mockReturnValue(pending.promise);
+		const expanded = await expand(HOLD);
+		const button = refreshButton(expanded);
+		expect(ageOf(expanded)).toBe('updated 14m ago');
+		expect(tooltipOf(button)).toBe('Refresh from the trade site. Uses your own trade rate limit.');
+		expect(button.textContent?.trim()).toBe('↻');
+		const live = liveRegions(expanded);
+		expect(live).toHaveLength(2);
+		expect(live[0].querySelector('span.trade-cache-age')).not.toBeNull();
+		expect(live[1].textContent?.trim()).toBe('');
+		button.focus();
+		button.click();
+		await settle();
+		expect(refreshButton(expanded)).toBe(button);
+		expect(button.disabled).toBe(true);
+		expect(button.getAttribute('aria-busy')).toBe('true');
+		expect(button.querySelector('.listings-btn-spinner')).not.toBeNull();
+		expect(listingPairs(expanded)).toEqual(['30c12mago', '45c40mago', '60c25mago']);
+		expect(document.activeElement).toBe(button);
+		pending.resolve(lookupResult([listing(80, 1), listing(20, 2), listing(60, 3), listing(40, 4)]));
+		await settle();
+		expect(listingPairs(expanded)).toEqual(['20c2mago', '40c4mago', '60c3mago']);
+		expect(ageOf(expanded)).toBe('updated <1m ago');
+		expect(refreshButton(expanded)).toBe(button);
+		expect(button.disabled).toBe(false);
+		expect(button.getAttribute('aria-busy')).not.toBe('true');
+		expect(document.activeElement).toBe(button);
+		expect(liveRegions(expanded)).toEqual(live);
+	});
+
+	it('keep:critical: POE-522 corrupted-row click uses native IPC; server or wrong-market prices silently misguide a sale', async () => {
+		const pending = deferredNative();
+		vi.mocked(invoke).mockReturnValue(pending.promise);
+		const expanded = await expand(play({ variant: '21/23c' }));
+		refreshButton(expanded).click();
+		await settle();
+		expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'trade_lookup')).toEqual([
+			['trade_lookup', expect.objectContaining({ gem: TYPICAL.name, variant: '21/23', mode: 'dedication' })]
+		]);
+		expect(requests).toEqual([{ gem: TYPICAL.name, variant: '21/23', force: false, cacheOnly: true }]);
+		expect(requestUrls).toEqual(['https://server.test/api/trade/lookup']);
+		pending.resolve(lookupResult([listing(41, 1)]));
+		await settle();
+		expect(listingPairs(expanded)).toEqual(['41c1mago']);
+	});
+
+	it.each([
+		{ kind: 'queued' as const, text: 'Queued' },
+		{ kind: 'fetching' as const, text: 'Fetching' },
+		{ kind: 'waiting' as const, text: 'Waiting 3s' }
+	])('keep:happy: POE-522 $kind progress belongs only to the pending gem', async ({ kind, text }) => {
+		const pending = deferredNative();
+		vi.mocked(invoke).mockReturnValue(pending.promise);
+		const expanded = await expand(HOLD);
+		const button = refreshButton(expanded);
+		button.click();
+		await settle();
+		const event = { kind, source: 'gem' as const, gem: HOLD.name, position: 1, total: 1, waitSecs: 2.2 };
+		await emitQueue(event);
+		expect(ageOf(expanded)).toBe(text);
+		await emitQueue({ ...event, kind: 'waiting', waitSecs: 99, source: 'mercenary' });
+		await emitQueue({ ...event, kind: 'waiting', waitSecs: 99, gem: SELL_NOW.name });
+		expect(ageOf(expanded)).toBe(text);
+		expect(refreshButton(expanded)).toBe(button);
+		expect(button.disabled).toBe(true);
+		expect(button.getAttribute('aria-busy')).toBe('true');
+		expect(listingPairs(expanded)).toEqual(['30c12mago', '45c40mago', '60c25mago']);
+		if (kind === 'waiting') {
+			const waiting = listingsOf(expanded)!.querySelector<HTMLElement>('.listings-wait')!;
+			expect(waiting.textContent).toContain('Waiting 3s');
+			expect(tooltipOf(waiting)).toBe('Waiting for your trade rate limit');
+			vi.setSystemTime(new Date(NOW.getTime() + 10_000));
+			await settle();
+			expect(ageOf(expanded)).toBe('Waiting 3s');
+		}
+		pending.resolve(lookupResult([listing(22, 1)]));
+		await settle();
+		expect(ageOf(expanded)).toBe('updated <1m ago');
+		expect(listingPairs(expanded)).toEqual(['22c1mago']);
+	});
+
+	it.each([
+		{ origin: 'refresh', error: 'private native failure', notice: 'Refresh failed. Try again.' },
+		{ origin: 'fetch', error: 'private native failure', notice: 'Fetch failed. Try again.' },
+		{ origin: 'refresh', error: 'private native failure (429)', notice: 'Trade site rate limit hit. Try again later.' },
+		{ origin: 'fetch', error: 'private native failure (429)', notice: 'Trade site rate limit hit. Try again later.' },
+		{ origin: 'refresh', error: 'cancelled', notice: '' },
+		{ origin: 'fetch', error: 'cancelled', notice: '' }
+	])('keep:happy: POE-522 $origin rejection $error retains its stable offers with notice "$notice"', async ({ origin, error, notice }) => {
+		if (origin === 'fetch') lookup.mockResolvedValue(new Response(null, { status: 204 }));
+		const pending = deferredNative();
+		vi.mocked(invoke).mockReturnValue(pending.promise);
+		const expanded = await expand(HOLD);
+		const button = refreshButton(expanded);
+		const live = liveRegions(expanded);
+		expect(live).toHaveLength(2);
+		button.click();
+		await settle();
+		await emitQueue({ kind: 'waiting', source: 'gem', gem: HOLD.name, position: 1, total: 1, waitSecs: 8 });
+		pending.reject(new Error(error));
+		await settle();
+		expect(listingPairs(expanded)).toEqual(origin === 'fetch' ? [] : ['30c12mago', '45c40mago', '60c25mago']);
+		expect(ageOf(expanded)).toBe(origin === 'fetch' ? '' : 'updated 14m ago');
+		expect(refreshButton(expanded)).toBe(button);
+		expect(button.disabled).toBe(false);
+		expect(button.classList.contains('trade-refresh-error')).toBe(!!notice);
+		expect(listingsOf(expanded)?.querySelector('.trade-error-reason')?.textContent?.trim() ?? '').toBe(notice);
+		expect(liveRegions(expanded)).toEqual(live);
+		expect(live[1].textContent?.trim()).toBe(notice);
+		expect(listingsOf(expanded)?.textContent).not.toContain('private native');
+		if (origin === 'fetch') expect(listingsOf(expanded)?.textContent).toContain('No recent listings');
+	});
+
+	it.each(['204', 'empty', 'null'] as const)('keep:happy: POE-522 cache %s keeps Fetch focused until an empty live result becomes No listings on trade', async (cache) => {
+		lookup.mockResolvedValue(cache === '204' ? new Response(null, { status: 204 }) : Response.json({ ...lookupResult([]), listings: cache === 'null' ? null : [] }));
+		const pending = deferredNative();
+		vi.mocked(invoke).mockReturnValue(pending.promise);
+		const expanded = await expand(HOLD);
+		expect(listingsOf(expanded)?.textContent).toContain('No recent listings');
+		expect(listingsOf(expanded)?.querySelector('button[aria-label="Refresh listings"]')).toBeNull();
+		const button = refreshButton(expanded);
+		expect(button.textContent?.replace(/\s+/g, ' ').trim()).toBe('↻ Fetch listings');
+		button.focus();
+		button.click();
+		await settle();
+		for (const event of [
+			{ kind: 'fetching' as const, source: 'gem' as const, gem: HOLD.name, position: 1, total: 1 },
+			{ kind: 'waiting' as const, source: 'gem' as const, gem: HOLD.name, position: 1, total: 1, waitSecs: 4.1 }
+		]) {
+			await emitQueue(event);
+			expect(ageOf(expanded)).toBe(event.kind === 'waiting' ? 'Waiting 5s' : 'Fetching');
+			expect(refreshButton(expanded)).toBe(button);
+			expect(button.disabled).toBe(true);
+			expect(button.getAttribute('aria-busy')).toBe('true');
+			expect(button.querySelector('.listings-btn-spinner')).not.toBeNull();
+			expect(document.activeElement).toBe(button);
+		}
+		pending.resolve(lookupResult([]));
+		await settle();
+		expect(listingsOf(expanded)?.textContent).toContain('No listings on trade');
+		expect(listingsOf(expanded)?.textContent).not.toContain('No recent listings');
+		expect(ageOf(expanded)).toBe('updated <1m ago');
+		expect(listingsOf(expanded)?.querySelector('button[aria-label="Refresh listings"]')).not.toBeNull();
+	});
+
+	it('keep:happy: POE-522 loading cache withholds controls until a cache failure permits native recovery', async () => {
+		const cache = deferredResponse();
+		lookup.mockReturnValue(cache.promise);
+		const expanded = await expand(HOLD);
+		expect(listingsOf(expanded)?.textContent).toContain('Loading listings…');
+		expect(listingsOf(expanded)?.querySelector('button')).toBeNull();
+		cache.resolve(new Response(null, { status: 503 }));
+		await settle();
+		expect(listingsOf(expanded)?.textContent).toContain('Listings unavailable');
+		vi.mocked(invoke).mockResolvedValue(lookupResult([listing(23, 1)]));
+		refreshButton(expanded).click();
+		await settle();
+		expect(listingPairs(expanded)).toEqual(['23c1mago']);
+		expect(ageOf(expanded)).toBe('updated <1m ago');
+		expect(listingsOf(expanded)?.textContent).not.toContain('Listings unavailable');
+	});
+
+	it.each([false, true])('keep:happy: POE-522 missing league disables the cached=%s action with its Tooltip', async (cached) => {
+		if (!cached) lookup.mockResolvedValue(new Response(null, { status: 204 }));
+		applySnapshot({ league: { name: null } });
+		const expanded = await expand(HOLD);
+		const button = refreshButton(expanded);
+		expect(button.disabled).toBe(true);
+		expect(tooltipOf(button)).toBe('League not detected');
+		expect(button.getAttribute('title')).toBeNull();
+		button.click();
+		await settle();
+		expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'trade_lookup')).toEqual([]);
+		expect(listingPairs(expanded)).toEqual(cached ? ['30c12mago', '45c40mago', '60c25mago'] : []);
+	});
+
+	it.each([
+		{ minutes: 0.5, age: 'updated <1m ago' },
+		{ minutes: 14, age: 'updated 14m ago' },
+		{ minutes: 134, age: 'updated 2h 14m ago' }
+	])('keep:happy: POE-522 cache age $minutes minutes identifies the shown offers as $age', async ({ minutes, age }) => {
+		lookup.mockResolvedValue(Response.json(cacheAge(minutes)));
+		const expanded = await expand(HOLD);
+		expect(ageOf(expanded)).toBe(age);
+		expect(listingPairs(expanded)).toEqual(['30c12mago', '45c40mago', '60c25mago']);
+	});
+
+	it.each([
+		{ transition: 'B', late: 'success' }, { transition: 'B', late: 'rejection' },
+		{ transition: 'reopen', late: 'success' }, { transition: 'reopen', late: 'rejection' },
+		{ transition: 'destroy', late: 'success' }, { transition: 'destroy', late: 'rejection' }
+	])('keep:critical: POE-522 $transition discards A late $late; another row\'s plausible price must never guide a sale', async ({ transition, late }) => {
+		const pending = deferredNative();
+		vi.mocked(invoke).mockReturnValue(pending.promise);
+		lookup.mockResolvedValueOnce(Response.json(cacheAge())).mockResolvedValueOnce(Response.json({
+			...cacheAge(134), listings: [listing(44, 9)]
+		}));
+		const target = mountRows([HOLD, SELL_NOW]);
+		await clickRow(target, 0);
+		refreshButton(target.querySelector('.expanded-row')!).click();
+		await settle();
+		const callbacks = [...queue.listeners];
+		if (transition === 'destroy') await unmount(mounted.pop()!);
+		else if (transition === 'B') await clickRow(target, 1);
+		else {
+			await clickRow(target, 0);
+			expect(target.querySelector('.expanded-row')).toBeNull();
+			await clickRow(target, 0);
+		}
+		for (const callback of callbacks) callback({ payload: {
+			kind: 'waiting', source: 'gem', gem: HOLD.name, waitSecs: 99, position: 1, total: 1
+		} });
+		if (late === 'success') pending.resolve(lookupResult([listing(999, 7)]));
+		else pending.reject(new Error('private late failure'));
+		await settle();
+		if (transition === 'destroy') {
+			expect(target.querySelector('.expanded-row')).toBeNull();
+			expect(queue.stops).toHaveLength(1);
+			expect(queue.stops[0]).toHaveBeenCalledOnce();
+			expect(queue.listeners.size).toBe(0);
+		} else {
+			const current = target.querySelector('.expanded-row')!;
+			expect(listingPairs(current)).toEqual(['44c9mago']);
+			expect(ageOf(current)).toBe('updated 2h 14m ago');
+			expect(listingsOf(current)?.textContent).not.toMatch(/999|Waiting|failed/);
+			expect(refreshButton(current).disabled).toBe(false);
+		}
+		expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'trade_cancel')).toEqual([]);
+	});
+
+	it('keep:happy: POE-522 destruction before listener registration resolves disposes the late subscription', async () => {
+		queue.defer = true;
+		const expanded = await expand(HOLD);
+		expect(listingPairs(expanded)).toEqual(['30c12mago', '45c40mago', '60c25mago']);
+		expect(queue.stops).toHaveLength(1);
+		await unmount(mounted.pop()!);
+		queue.resolve!();
+		await settle();
+		expect(queue.stops[0]).toHaveBeenCalledOnce();
+		expect(queue.listeners.size).toBe(0);
+		expect(document.querySelector('.expanded-row')).toBeNull();
 	});
 });
 

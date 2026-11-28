@@ -22,6 +22,10 @@ export async function fetchRecentListings(gem: string, variant: string): Promise
 	return response.json();
 }
 
+export async function refreshRecentListings(_gem: string, _variant: string): Promise<TradeLookupResult | null> {
+	return null;
+}
+
 // --- Mercenary trade result (mirrors Rust MercTradeResult) ---
 // Desktop-only: the server knows nothing about mercenary listings, so unlike
 // TradeLookupResult these types mirror no Go struct.
