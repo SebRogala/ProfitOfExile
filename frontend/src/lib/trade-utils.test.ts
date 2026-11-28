@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { baseGemTradeUrl, cheapestCorruptedTradeUrl, buyBaseUrl, baseGemNoQualityUrl, exceptionalSupportTradeUrl } from './trade-utils';
+import { tradeSearchBase, baseGemTradeUrl, cheapestCorruptedTradeUrl, buyBaseUrl, baseGemNoQualityUrl, exceptionalSupportTradeUrl } from './trade-utils';
 // Shared with the Go (internal/trade) and Rust (desktop/src-tauri trade::query) tests.
 import foldVectorsRaw from '../../../internal/trade/testdata/gem-name-fold-vectors.json?raw';
 
@@ -17,6 +17,28 @@ const builders = [
 	['Normal', (league?: string | null) => buyBaseUrl('20/20', 'RED', league)],
 	['GCP', (league?: string | null) => baseGemNoQualityUrl(name, league)]
 ] as const;
+
+it('keep:regression preserves the Hardcore Allflame base through every gem entry point', () => {
+	const base = 'https://www.pathofexile.com/trade/search/Hardcore%20Allflame';
+	const cases = [
+		['helper', tradeSearchBase('Hardcore Allflame'), ''],
+		['base', baseGemTradeUrl(name, '20/20', 'Hardcore Allflame'),
+			'{"query":{"type":"Kinetic Blast","status":{"option":"securable"},"filters":{"type_filters":{"filters":{"category":{"option":"gem"}}},"misc_filters":{"filters":{"corrupted":{"option":"false"},"gem_level":{"min":20,"max":20},"quality":{"min":20,"max":20}}},"trade_filters":{"filters":{"sale_type":{"option":"priced"},"collapse":{"option":"true"}}}}},"sort":{"price":"asc"}}'],
+		['Dedication', cheapestCorruptedTradeUrl('RED', false, 'Hardcore Allflame'),
+			'{"query":{"status":{"option":"securable"},"filters":{"type_filters":{"filters":{"category":{"option":"gem.activegem"}}},"req_filters":{"filters":{"dex":{"max":97},"int":{"max":97}}},"misc_filters":{"filters":{"gem_level":{"min":21},"quality":{"min":23,"max":23},"corrupted":{"option":"true"},"gem_transfigured":{"option":"false"}}},"trade_filters":{"filters":{"sale_type":{"option":"priced"},"collapse":{"option":"true"}}}}},"sort":{"price":"asc"}}'],
+		['Normal', buyBaseUrl('20/20', 'RED', 'Hardcore Allflame'),
+			'{"query":{"status":{"option":"securable"},"filters":{"type_filters":{"filters":{"category":{"option":"gem.activegem"}}},"req_filters":{"filters":{"dex":{"max":97},"int":{"max":97}}},"misc_filters":{"filters":{"gem_level":{"min":20},"corrupted":{"option":"false"},"quality":{"min":20}}},"trade_filters":{"filters":{"sale_type":{"option":"priced"},"collapse":{"option":"true"}}}}},"sort":{"price":"asc"}}'],
+		['GCP', baseGemNoQualityUrl(name, 'Hardcore Allflame'),
+			'{"query":{"type":"Kinetic Blast","status":{"option":"securable"},"filters":{"type_filters":{"filters":{"category":{"option":"gem"}}},"misc_filters":{"filters":{"gem_level":{"min":20},"corrupted":{"option":"false"}}},"trade_filters":{"filters":{"sale_type":{"option":"priced"},"collapse":{"option":"true"}}}}},"sort":{"price":"asc"}}'],
+		['Exceptional', exceptionalSupportTradeUrl('Hardcore Allflame'),
+			'{"query":{"status":{"option":"securable"},"filters":{"type_filters":{"filters":{"category":{"option":"gem.supportgem"}}},"req_filters":{"filters":{"lvl":{"min":76}}},"misc_filters":{"filters":{"gem_level":{"min":3}}}}},"sort":{"price":"asc"}}']
+	] as const;
+
+	for (const [label, url, body] of cases) {
+		const suffix = body === '' ? '' : `?q=${encodeURIComponent(body)}`;
+		expect.soft(url, label).toBe(base + suffix);
+	}
+});
 
 function query(url: string | null) {
 	expect(url).not.toBeNull();

@@ -3,6 +3,10 @@
  * Used by BestPlays, Comparator, and FontEVCompare for "Buy Base" / trade links.
  */
 
+export function tradeSearchBase(league: string): string {
+	return '';
+}
+
 /**
  * Extract base gem name from transfigured name.
  * "Kinetic Blast of Clustering" -> "Kinetic Blast"

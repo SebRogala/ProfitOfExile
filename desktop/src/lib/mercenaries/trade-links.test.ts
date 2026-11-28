@@ -156,8 +156,9 @@ describe('savedSearchUrl', () => {
 		expect(league).not.toBe('Allflame');
 	});
 
-	it('percent-encodes a league containing a space', () => {
+	it('keep:regression preserves the Hardcore Allflame saved-search URL bytes', () => {
 		const url = savedSearchUrl({ league: 'Hardcore Allflame', hash: 'WvKGjV8Kfm' });
+		expect(url).toBe('https://www.pathofexile.com/trade/search/Hardcore%20Allflame/WvKGjV8Kfm');
 		expect(url).toContain('/trade/search/Hardcore%20Allflame/');
 		expect(searchPathSegments(url).league).toBe('Hardcore Allflame');
 	});
@@ -459,8 +460,11 @@ describe('derivedSearchUrl', () => {
 		expect(JSON.parse(new URL(url).searchParams.get('q') ?? '').sort).toBeUndefined();
 	});
 
-	it('percent-encodes a league containing a space', () => {
-		const url = derivedSearchUrl('Hardcore Allflame', rulesetQuery(MANYSHOT));
+	it('keep:regression preserves the Hardcore Allflame derived-search URL bytes', () => {
+		const query = rulesetQuery(MANYSHOT);
+		const url = derivedSearchUrl('Hardcore Allflame', query);
+		const base = 'https://www.pathofexile.com/trade/search/Hardcore%20Allflame';
+		expect(url).toBe(base + '?q=' + encodeURIComponent(JSON.stringify({ query })));
 		expect(new URL(url).pathname).toBe('/trade/search/Hardcore%20Allflame');
 	});
 });
