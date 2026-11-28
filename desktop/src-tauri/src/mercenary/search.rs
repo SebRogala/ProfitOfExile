@@ -1882,19 +1882,52 @@ mod tests {
         assert_eq!(decoded, json!({ "query": expected }));
     }
 
-    /// The league is a path segment encoded the way `encodeURIComponent` does
-    /// it — a raw space would make the link 404 on a two-word league.
-    #[test]
-    fn a_league_with_a_space_is_percent_encoded_in_the_link() {
-        let capture = capture(vec![row(0, "skill_a", vec![])]);
-        let query = build_capture_query(&capture, &no_vocab(), 3).expect("builds");
+    mod keep_regression {
+        use super::*;
 
-        let url = capture_url("Hardcore Allflame", &query);
+        /// League segments follow Go's PathEscape rule; query envelopes keep
+        /// encodeURIComponent escaping, including its different punctuation rule.
+        #[test]
+        fn trade_links_use_the_same_escaped_league_base() {
+            let mut query = query_of("every !*'()$&+:=@");
+            query.link_anchors = json!({"stats": ["anchors !*'()$&+:=@"]});
+            let shapes: [(fn(&str, &CaptureQuery) -> String, &str, &str); 2] = [
+                (
+                    capture_url,
+                    "every row",
+                    "%7B%22query%22%3A%7B%22stats%22%3A%5B%22every%20!*'()%24%26%2B%3A%3D%40%22%5D%7D%7D",
+                ),
+                (
+                    capture_url_anchors,
+                    "anchors",
+                    "%7B%22query%22%3A%7B%22stats%22%3A%5B%22anchors%20!*'()%24%26%2B%3A%3D%40%22%5D%7D%7D",
+                ),
+            ];
 
-        assert!(
-            url.starts_with("https://www.pathofexile.com/trade/search/Hardcore%20Allflame?q="),
-            "got {url}",
-        );
+            for (league, expected_base) in [
+                (
+                    "Hardcore Allflame",
+                    "https://www.pathofexile.com/trade/search/Hardcore%20Allflame",
+                ),
+                (
+                    "Hardcore !*'()$&+:=@",
+                    "https://www.pathofexile.com/trade/search/Hardcore%20%21%2A%27%28%29$&+:=@",
+                ),
+            ] {
+                assert_eq!(crate::trade::url::trade_search_url(league), expected_base, "shared helper: {league}");
+                let result = crate::trade::signals::build_result(
+                    "Gem", "20/20", league, "query-id", 0, vec![], 0, 0.0,
+                );
+                assert_eq!(result.trade_url, format!("{expected_base}/query-id"), "saved search: {league}");
+
+                for (build_url, shape, expected_query) in shapes {
+                    let url = build_url(league, &query);
+                    let (base, encoded) = url.split_once("?q=").expect("the link carries q");
+                    assert_eq!(base, expected_base, "{shape}: {league}");
+                    assert_eq!(encoded, expected_query, "{shape} query: {league}");
+                }
+            }
+        }
     }
 
     // -----------------------------------------------------------------------
