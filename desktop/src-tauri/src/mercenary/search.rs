@@ -710,8 +710,8 @@ fn link_url(league: &str, link: &Value) -> String {
     let envelope = json!({"query": link});
     let encoded = serde_json::to_string(&envelope).unwrap_or_default();
     format!(
-        "https://www.pathofexile.com/trade/search/{}?q={}",
-        encode_uri_component(league),
+        "{}?q={}",
+        crate::trade::url::trade_search_url(league),
         encode_uri_component(&encoded)
     )
 }
