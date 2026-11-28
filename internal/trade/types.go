@@ -181,7 +181,7 @@ func BuildResult(gem, variant, league string, sr SearchResponse, listings []Trad
 
 	tradeURL := ""
 	if sr.QueryID != "" && league != "" {
-		tradeURL = tradeSearchURL(league) + "/" + sr.QueryID
+		tradeURL = TradeSearchURL(league) + "/" + sr.QueryID
 	}
 
 	result := &TradeLookupResult{

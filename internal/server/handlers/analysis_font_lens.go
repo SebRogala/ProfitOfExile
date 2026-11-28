@@ -112,5 +112,5 @@ func lensExceptionalTradeURL(name string, scope league.Scope) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "https://www.pathofexile.com/trade/search/" + url.PathEscape(scope.ID()) + "?q=" + url.QueryEscape(string(body)), nil
+	return trade.TradeSearchURL(scope.ID()) + "?q=" + url.QueryEscape(string(body)), nil
 }
