@@ -44,8 +44,9 @@ and the documentation index before acting on them.
   and fast-forward merge it back into `dev`; gates run on `dev`. `main` is
   production. Fast-forward `main` to `dev` only when the owner
   says deploy, because a push to `main` deploys; [docs/DEPLOY.md](docs/DEPLOY.md)
-  holds the deploy mechanics. Push `dev` without asking; a `dev` push deploys
-  nothing (owner, 2026-11-12 and 2026-11-19).
+  holds the deploy mechanics. Release the desktop app and post its Discord
+  announcement per [docs/DESKTOP-RELEASE.md](docs/DESKTOP-RELEASE.md). Push
+  `dev` without asking; a `dev` push deploys nothing (owner, 2026-11-12 and 2026-11-19).
 
 ## Durable rules
 

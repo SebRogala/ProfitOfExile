@@ -169,7 +169,7 @@ runtime `SOURCE_COMMIT`; the shared resolver and its fallbacks are documented in
 ## Desktop release channels
 
 For version bumps, tagging, and push confirmation, follow the
-[desktop release procedure](../.claude/commands/release.md).
+[desktop release procedure](DESKTOP-RELEASE.md).
 
 `desktop.yml` triggers on `v-desktop-*` and serves two channels off one tag
 pattern:
@@ -223,10 +223,11 @@ returned versions by semver itself.
 ### Who is on the beta channel, and what "hidden" means in a public repo
 
 A device is on the beta channel when its server-side role is `beta`, `editor`
-or `admin`; the same role unlocks every hidden desktop feature (currently the
-mercenary triage module, the Currency Exchange page, and features marked beta)
-via `GET /api/device/me`. The Temple of Atzoatl tools are shown to every device;
-stable devices stay on the stable channel. `beta` is the tester role; `editor`
+or `admin`; the same role unlocks every hidden desktop feature via
+`GET /api/device/me`. Verified 2026-11-28 against `Sidebar.svelte`, the hidden
+surfaces are Mercenaries, Currency Exchange Flipping, Harvest Flipping, Boss
+loot, Chaos ⇄ Div (the Currency Exchange Companion) and settings marked beta.
+The Temple of Atzoatl tools are shown to every device; stable devices stay on the stable channel. `beta` is the tester role; `editor`
 and `admin` include it. Promotion is a server-side
 operation — no build, no config, no restart on the tester's side:
 

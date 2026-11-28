@@ -18,6 +18,7 @@ This is the documentation entry point. Documents are classified so historical pl
 - [Icons](ICONS.md) — current procedure for adding or changing an icon, and why seeding precedes deploy.
 - [Game art sourcing](GAME-ART-SOURCING.md) — current procedure for finding and extracting game art (CDN item art, atlas-tree sprites, minimap and quest icons from the game files) for static desktop UI assets, plus the provenance of the shipped sidebar icons.
 - [Deployment](DEPLOY.md) — how main reaches production, why the deploy is path-filtered, and what a green pipeline does not tell you, desktop release channels (stable / beta by device role), the public-repo rules for beta testers, and the one-off POE-215 merc registration-reset runbook.
+- [Desktop release](DESKTOP-RELEASE.md) — current procedure for a desktop version bump, tag and push, and the Discord announcement's format and dispatch.
 - [League Schema Migration Runbook](LEAGUE-SCHEMA-MIGRATION-RUNBOOK.md) — current POE-127 CLI rollover procedure, plus the POE-119 migration gate and rehearsal requiring the matching POE-120/POE-121 application revision.
 - [Currency Exchange row invariant](CURRENCY-EXCHANGE-ROW-INVARIANT.md) — current normative spec for what one exchange row's numbers mean: the one scale every figure counts, the one price basis they are quoted at, and the single labeled deviation from it.
 - [Architecture decisions](adr/) — accepted and superseded architecture decisions.
@@ -101,6 +102,7 @@ tier does not promote a proposal or restore a superseded clause.
 - [Icons](ICONS.md) — current icon maps, cache-seeding order, and the puller/repopulate steps.
 - [Game art sourcing](GAME-ART-SOURCING.md) — current sources and extraction recipes for static UI art, including the minimap Id→sprite-cell mapping.
 - [Deployment](DEPLOY.md) — current deploy workflow, filter derivation, manual-dispatch cases, and the accepted verification gap.
+- [Desktop release](DESKTOP-RELEASE.md) — current release steps and Discord announcement rules; verified 2026-11-28.
 - [Development setup](DEV-SETUP.md) — current WSL + Windows dev-machine procedure and the daily edit/sync/run loop.
 - [Analysis Cache Guide](ANALYSIS-CACHE.md) — current `lab.Cache` topology, tick chain, tenancy and concurrency contract, cold start, the sparkline series cache, and the shared signal-history seed and cold-read retention window.
 - [Game facts](GAME-FACTS.md) — current game-side invariants with dates and sources, separate from codebase facts.
