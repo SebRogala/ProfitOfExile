@@ -42,7 +42,7 @@ back at (282, 138) on a black 1080p frame.
 The Divine Font gem pick with the controller UI (POE-526): controller UI
 capture (2026-11-28), 3440x1440, cropped. The rect in source coordinates is
 x 2050, y 525, w 470, h 430: the Divine Font title plate, the three gem slots
-and CONFIRM with its RB glyph, nothing else of the frame. Cropped losslessly
+and CONFIRM with its RB glyph, plus the panel edges and a strip of the game scene above the title. Cropped losslessly
 with ffmpeg at source scale. The controller CONFIRM is an orange plate, not
 the grey KBM one. `lab::panel_probe`'s regression test probes the crop as is
 with Manual-equivalent gem slots (65 px icon squares, 134 px pitch).
