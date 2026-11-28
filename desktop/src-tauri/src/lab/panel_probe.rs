@@ -14,6 +14,17 @@ fn assets() -> &'static (RgbImage, RgbImage) {
     ))
 }
 
+/// Outer-slot centre pitch of the source frame each template was cut from;
+/// a template is resized by measured pitch / its own pitch.
+const KBM_PITCH: f32 = 198.0;
+const CONTROLLER_PITCH: f32 = 268.0;
+
+fn controller_confirm() -> &'static RgbImage {
+    static ASSET: OnceLock<RgbImage> = OnceLock::new();
+    ASSET.get_or_init(|| image::load_from_memory(include_bytes!("assets/divine-font-confirm-controller.png"))
+        .expect("embedded controller confirm").to_rgb8())
+}
+
 fn matches(image: &RgbImage, template: &RgbImage, x: i32, y: i32) -> bool {
     let w = template.width() as i32;
     let h = template.height() as i32;
@@ -43,27 +54,36 @@ fn font_title_above_popup(image: &RgbImage, title: &RgbImage, x: i32, max_y: i32
 pub(crate) fn probe(frame: &Capture, lab: &LabPlacements) -> Option<GemPanelEvidence> {
     let slot = lab.gem_slots[1];
     let centre = |r: [i32;4]| r[0] + r[2] / 2;
-    let scale = (centre(lab.gem_slots[2]) - centre(lab.gem_slots[0])) as f32 / 198.0;
+    let pitch = (centre(lab.gem_slots[2]) - centre(lab.gem_slots[0])) as f32;
+    let scale = pitch / KBM_PITCH;
     if !scale.is_finite() || !(0.4..=4.0).contains(&scale) { return None; }
     let x = slot[0] + slot[2] / 2 - (88.0 * scale).round() as i32;
     let y = slot[1] - (157.0 * scale).round() as i32;
     let (title, confirm) = assets();
-    let resize = |template: &RgbImage| image::imageops::resize(template,
-        (template.width() as f32 * scale).round() as u32,
-        (template.height() as f32 * scale).round() as u32, image::imageops::FilterType::Lanczos3);
-    let (title, confirm) = (resize(title), resize(confirm));
+    let resize = |template: &RgbImage, template_pitch: f32| {
+        let scale = pitch / template_pitch;
+        image::imageops::resize(template,
+            (template.width() as f32 * scale).round() as u32,
+            (template.height() as f32 * scale).round() as u32, image::imageops::FilterType::Lanczos3)
+    };
+    let (title, confirm) = (resize(title, KBM_PITCH), resize(confirm, KBM_PITCH));
+    let controller = resize(controller_confirm(), CONTROLLER_PITCH);
     let margin = (4.0 * scale).ceil() as i32;
     let (cx, cy) = ((2.0 * scale).round() as i32, (250.0 * scale).round() as i32);
     let left = (x - margin).min(x + cx - margin).max(0);
-    let right = (x + margin + title.width() as i32).max(x + cx + margin + confirm.width() as i32)
+    let right = (x + margin + title.width() as i32)
+        .max(x + cx + margin + confirm.width().max(controller.width()) as i32)
         .min(frame.image.width() as i32);
-    let bottom = (y + margin + title.height() as i32).max(y + cy + margin + confirm.height() as i32)
+    let bottom = (y + margin + title.height() as i32)
+        .max(y + cy + margin + confirm.height().max(controller.height()) as i32)
         .min(frame.image.height() as i32);
     if right <= left || bottom <= 0 { return None; }
     let image = frame.image.crop_imm(left as u32, 0, (right - left) as u32, bottom as u32).to_rgb8();
     let x = x - left;
-    let confirm_found = (-margin..=margin)
-        .any(|dy| (-margin..=margin).any(|dx| matches(&image, &confirm, x + cx + dx, y + cy + dy)));
+    // KBM shows a grey CONFIRM, the controller UI an orange plate (its RB badge
+    // sits outside the template); either one at the slot-relative position counts.
+    let confirm_found = [&confirm, &controller].into_iter().any(|template| (-margin..=margin)
+        .any(|dy| (-margin..=margin).any(|dx| matches(&image, template, x + cx + dx, y + cy + dy))));
     // The Font window behind the popup grows with difficulty (Cruel lifts the
     // title 26 px at 1080p) while the popup and CONFIRM stay fixed to the slots,
     // so the title is searched upward to the frame top rather than at a fixed offset.
