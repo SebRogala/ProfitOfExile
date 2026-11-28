@@ -5,6 +5,8 @@
  */
 
 import { getApiBase } from './api';
+import { invoke } from '@tauri-apps/api/core';
+import { currentDivineRate } from './stores/divine-rate.svelte';
 import type { TradeListingDetail, TradeLookupResult } from './trade-types';
 export type { TradeLookupResult, TradeListingDetail, TradeSignals } from './trade-types';
 export { hasTradeListings } from './trade-types';
@@ -22,8 +24,13 @@ export async function fetchRecentListings(gem: string, variant: string): Promise
 	return response.json();
 }
 
-export async function refreshRecentListings(_gem: string, _variant: string): Promise<TradeLookupResult | null> {
-	return null;
+export async function refreshRecentListings(gem: string, variant: string): Promise<TradeLookupResult> {
+	return invoke<TradeLookupResult>('trade_lookup', {
+		gem,
+		variant: variant.replace(/c$/, ''),
+		divineRate: currentDivineRate() ?? undefined,
+		mode: variant.endsWith('c') ? 'dedication' : undefined
+	});
 }
 
 // --- Mercenary trade result (mirrors Rust MercTradeResult) ---

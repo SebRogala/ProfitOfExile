@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { listen } from '@tauri-apps/api/event';
 	import { fetchSignalHistory, getApiBase, type GemPlay, type RankingsSort, type SignalTransition } from '$lib/api';
 	import { baseGemName, baseGemTradeUrl } from '$lib/trade-utils';
 	import { formatPrice, formatPriceParts } from '$lib/price.svelte';
-	import { fetchRecentListings, toListingRow, type TradeListingDetail } from '$lib/tradeApi';
+	import { fetchRecentListings, refreshRecentListings, isSource, toListingRow, type TradeListingDetail, type TradeLookupResult, type TradeQueueEvent } from '$lib/tradeApi';
 	import TradeListings from '$lib/components/TradeListings.svelte';
 	import { ssot } from '$lib/stores/ssot.svelte';
 	import { METRIC_TOOLTIPS, TIER_RULES, TIER_RULES_NOTE } from '$lib/tooltips';
@@ -55,6 +56,14 @@
 	let expandedListings = $state<TradeListingDetail[]>([]);
 	let listingsLoading = $state(false);
 	let listingsError = $state(false);
+	let listingsFetchedAt = $state('');
+	let listingsLive = $state(false);
+	let refreshNotice = $state('');
+	let pendingRefresh = $state<{ name: string; variant: string; generation: number } | null>(null);
+	let refreshProgress = $state<'queued' | 'fetching' | 'waiting'>('fetching');
+	let refreshWaitSecs = $state(0);
+	const refreshTooltip = $derived(ssot.league ? 'Refresh from the trade site. Uses your own trade rate limit.' : 'League not detected');
+	const showHeaderRefresh = $derived(listingsError || listingsLive || expandedListings.length > 0);
 	let expandedIdentity = $state<{ name: string; variant: string } | null>(null);
 	let requestGeneration = 0;
 
@@ -62,6 +71,7 @@
 		const gem = expandedRow === null ? null : plays[expandedRow];
 		if (expandedIdentity && (gem?.name !== expandedIdentity.name || gem?.variant !== expandedIdentity.variant)) {
 			requestGeneration++;
+			resetListingsRefresh();
 			expandedRow = null;
 			expandedIdentity = null;
 			expandedListings = [];
@@ -69,7 +79,76 @@
 		}
 	});
 
-	onDestroy(() => { requestGeneration++; });
+	onDestroy(() => { requestGeneration++; pendingRefresh = null; });
+
+	onMount(() => {
+		let disposed = false;
+		const subscription = listen<TradeQueueEvent>('trade-queue', ({ payload: event }) => {
+			const pending = pendingRefresh;
+			if (disposed || !pending || !isPendingCurrent(pending) || !isSource(event, 'gem')
+				|| !('gem' in event) || event.gem !== pending.name) return;
+			if (event.kind === 'queued' || event.kind === 'fetching' || event.kind === 'waiting') {
+				refreshProgress = event.kind;
+				refreshWaitSecs = event.kind === 'waiting' ? event.waitSecs : 0;
+			}
+		});
+		return () => {
+			disposed = true;
+			subscription.then((stop) => stop()).catch(() => {});
+		};
+	});
+
+	function resetListingsRefresh() {
+		pendingRefresh = null;
+		refreshNotice = '';
+		listingsFetchedAt = '';
+		listingsLive = false;
+	}
+
+	function isPendingCurrent(pending: { name: string; variant: string; generation: number }): boolean {
+		const gem = expandedRow === null ? null : plays[expandedRow];
+		return pending.generation === requestGeneration && gem?.name === pending.name && gem?.variant === pending.variant;
+	}
+
+	function setListings(result: TradeLookupResult | null) {
+		expandedListings = [...(result?.listings ?? [])].sort((a, b) => a.chaosPrice - b.chaosPrice).slice(0, 3);
+		listingsFetchedAt = result?.fetchedAt ?? '';
+	}
+
+	function listingsAge(): string {
+		if (!listingsFetchedAt) return '';
+		const mins = Math.floor((Date.now() - new Date(listingsFetchedAt).getTime()) / 60000);
+		if (!Number.isFinite(mins)) return '';
+		if (mins < 1) return 'updated <1m ago';
+		if (mins < 60) return `updated ${mins}m ago`;
+		return `updated ${Math.floor(mins / 60)}h ${mins % 60}m ago`;
+	}
+
+	async function refreshListings() {
+		if (!ssot.league || listingsLoading || pendingRefresh || !expandedIdentity) return;
+		const pending = { ...expandedIdentity, generation: requestGeneration };
+		const fetchingEmptyCache = !showHeaderRefresh;
+		pendingRefresh = pending;
+		refreshProgress = 'fetching';
+		refreshWaitSecs = 0;
+		refreshNotice = '';
+		try {
+			const result = await refreshRecentListings(pending.name, pending.variant);
+			if (!isPendingCurrent(pending)) return;
+			setListings(result);
+			listingsLive = true;
+			listingsError = false;
+		} catch (error) {
+			if (!isPendingCurrent(pending)) return;
+			const message = String(error);
+			if (!message.includes('cancelled')) {
+				refreshNotice = message.includes('(429)') ? 'Trade site rate limit hit. Try again later.'
+					: fetchingEmptyCache ? 'Fetch failed. Try again.' : 'Refresh failed. Try again.';
+			}
+		} finally {
+			if (isPendingCurrent(pending)) pendingRefresh = null;
+		}
+	}
 
 	function velocityStr(v: number): string {
 		if (v > 0) return `↑${v}`;
@@ -81,6 +160,7 @@
 
 	function toggleRow(i: number) {
 		const generation = ++requestGeneration;
+		resetListingsRefresh();
 		if (expandedRow === i) {
 			expandedRow = null;
 			expandedIdentity = null;
@@ -110,7 +190,7 @@
 			if (isCurrent()) historyLoading = false;
 		});
 		void fetchRecentListings(name, variant).then((result) => {
-			if (isCurrent()) expandedListings = [...(result?.listings ?? [])].sort((a, b) => a.chaosPrice - b.chaosPrice).slice(0, 3);
+			if (isCurrent()) setListings(result);
 		}).catch(() => {
 			if (isCurrent()) listingsError = true;
 		}).finally(() => {
@@ -295,16 +375,38 @@
 								{/if}
 							</section>
 							<section class="recent-listings">
-								<div class="eyebrow">Recent listings</div>
+								<div class="eyebrow">Recent listings
+									<div class="listings-meta">
+										<span aria-live="polite"><span class="trade-cache-age">
+											{#if pendingRefresh}
+												{#if refreshProgress === 'waiting' && refreshWaitSecs > 0}
+													<Tooltip text="Waiting for your trade rate limit"><span class="listings-wait">Waiting {Math.ceil(refreshWaitSecs)}s</span></Tooltip>
+												{:else}{refreshProgress === 'queued' ? 'Queued' : 'Fetching'}{/if}
+											{:else}{listingsAge()}{/if}
+										</span></span>
+										{#if !listingsLoading && showHeaderRefresh}
+											<Tooltip text={refreshTooltip}><button class="trade-action-btn" class:trade-refresh-error={!!refreshNotice}
+												aria-label="Refresh listings" disabled={!ssot.league || !!pendingRefresh} aria-busy={!!pendingRefresh}
+												onclick={refreshListings}>{#if pendingRefresh}<span class="listings-btn-spinner" aria-hidden="true"></span>{:else}&#8635;{/if}</button></Tooltip>
+										{/if}
+									</div>
+								</div>
 								{#if listingsLoading}
 									<div class="listing-state">Loading listings…</div>
 								{:else if listingsError}
 									<div class="listing-state">Listings unavailable</div>
 								{:else if expandedListings.length === 0}
-									<div class="listing-state">No recent listings</div>
+									<div class="listing-state">{listingsLive ? 'No listings on trade' : 'No recent listings'}</div>
+									{#if !listingsLive}
+										<Tooltip text={refreshTooltip}><button class="trade-action-btn trade-fetch-btn" class:trade-refresh-error={!!refreshNotice}
+											disabled={!ssot.league || !!pendingRefresh} aria-busy={!!pendingRefresh} onclick={refreshListings}>
+											{#if pendingRefresh}<span class="listings-btn-spinner" aria-hidden="true"></span>{:else}&#8635;{/if} Fetch listings
+										</button></Tooltip>
+									{/if}
 								{:else}
 									<TradeListings rows={expandedListings.map(toListingRow)} />
 								{/if}
+								<div aria-live="polite">{#if refreshNotice}<div class="trade-error-reason">{refreshNotice}</div>{/if}</div>
 							</section>
 							</div>
 						</div>
@@ -532,6 +634,18 @@
 	.history, .recent-listings { background: var(--color-lab-surface); border: 1px solid var(--color-lab-border); padding: 10px 14px; min-width: 0; }
 	.history { overflow-x: auto; }
 	.listing-state { margin-top: 8px; font-size: 0.8125rem; font-style: italic; }
+	.listings-meta { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+	.trade-cache-age { color: var(--color-lab-text-muted, #888); font-size: 0.75rem; font-weight: 400; text-transform: none; letter-spacing: normal; white-space: nowrap; }
+	.listings-wait { color: var(--color-lab-yellow); }
+	.trade-action-btn { background: rgba(42, 45, 55, 0.6); border: 1px solid var(--color-lab-border); color: var(--color-lab-text-secondary); padding: 4px 8px; font-size: 0.75rem; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; font-family: inherit; line-height: 1.4; }
+	.trade-action-btn:hover:enabled { color: var(--color-lab-text); border-color: var(--color-lab-text-secondary); }
+	.trade-action-btn:disabled { cursor: default; opacity: 0.5; }
+	.recent-listings .trade-action-btn:focus-visible { outline: 1px solid var(--color-lab-blue); outline-offset: 2px; }
+	.trade-fetch-btn { margin-top: 8px; }
+	.trade-refresh-error { color: var(--color-lab-red); border-color: rgba(239, 68, 68, 0.6); background: rgba(239, 68, 68, 0.2); }
+	.trade-error-reason { margin-top: 6px; padding: 5px 8px; font-size: 0.75rem; color: #fca5a5; background: rgba(239, 68, 68, 0.1); border-left: 3px solid var(--color-lab-red); }
+	.listings-btn-spinner { width: 10px; height: 10px; border: 1px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: listings-spin 0.8s linear infinite; }
+	@keyframes listings-spin { to { transform: rotate(360deg); } }
 	@container (max-width: 640px) { .history-listings { grid-template-columns: minmax(0, 1fr); } }
 	.hist-grid { display: grid; grid-template-columns: 52px auto 18px auto 1fr auto; column-gap: 10px; row-gap: 6px; align-items: center; margin-top: 8px; }
 	.hist-time { color: var(--color-lab-text); font-weight: 600; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
