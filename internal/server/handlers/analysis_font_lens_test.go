@@ -314,6 +314,53 @@ func TestFontAnalysis_SupportTradeURLSearchesTheScopeLeagueWithANullPrice(t *tes
 	}
 }
 
+func TestKeepRegression_TradeSearchBase(t *testing.T) {
+	const leagueName = "Hardcore Allflame"
+	const wantBase = "https://www.pathofexile.com/trade/search/Hardcore%20Allflame"
+	scope := league.Historical(leagueName)
+	w := serveWithoutRepository(t, FontAnalysis(nil, warmEmptyFont(scope), nil, scope), "/api/analysis/font")
+	var body struct {
+		Lens json.RawMessage `json:"lens"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	lens := decodeLensChoices(t, body.Lens)
+	if len(lens.Feeders) != 4 {
+		t.Fatalf("feeders = %+v, want the trade feeder and three exceptional feeders", lens.Feeders)
+	}
+	cases := []struct {
+		name, raw, separator string
+	}{
+		{"exported helper", trade.TradeSearchURL(leagueName), ""},
+		{"saved search", trade.BuildResult("Arc", "20/20", leagueName, trade.SearchResponse{QueryID: "saved-search"}, nil, 0, 0).TradeURL, "/saved-search"},
+		{"served lens outcome", lens.Outcome.TradeURL, "?q="},
+		{"served legacy feeder", lens.Feeder.TradeURL, "?q="},
+	}
+	for _, target := range trade.FixedTargets() {
+		cases = append(cases, struct{ name, raw, separator string }{target.Gem, target.TradeURL(leagueName), "?q="})
+	}
+	for _, feeder := range lens.Feeders {
+		cases = append(cases, struct{ name, raw, separator string }{feeder.Name, feeder.TradeURL, "?q="})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base := tc.raw
+			if tc.separator != "" {
+				var suffix string
+				var found bool
+				base, suffix, found = strings.Cut(tc.raw, tc.separator)
+				if !found || (tc.separator == "?q=" && suffix == "") {
+					t.Fatalf("trade URL = %q, want a %q suffix", tc.raw, tc.separator)
+				}
+			}
+			if base != wantBase {
+				t.Errorf("raw trade search base = %q, want %q", base, wantBase)
+			}
+		})
+	}
+}
+
 // keep:happy AC-5: the Lens Gives row buys from the registry's stored
 // experience search in the scope league, served even without a lens price.
 func TestKeepHappyFontAnalysis_LensOutcomeTradeURLSearchesStoredExperienceUnpriced(t *testing.T) {

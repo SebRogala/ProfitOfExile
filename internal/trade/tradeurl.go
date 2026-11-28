@@ -15,6 +15,8 @@ func tradeSearchURL(league string) string {
 	return "https://www.pathofexile.com/trade/search/" + leaguePathSegment(league)
 }
 
+func TradeSearchURL(league string) string { return "" }
+
 // tradeAPISearchURL returns the trade API search endpoint under baseURL for league.
 func tradeAPISearchURL(baseURL, league string) string {
 	return baseURL + "/api/trade/search/" + leaguePathSegment(league)
