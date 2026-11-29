@@ -903,6 +903,20 @@ export function lastSsotDelivery(): SsotDelivery {
 	return lastDelivery;
 }
 
+/** `performance.now()` of the last successful `get_ssot`; null before one. */
+let lastSsotOkAt: number | null = null;
+let consecutiveSsotFailures = 0;
+
+/** Milliseconds since this window's last successful `get_ssot`; null before one. */
+export function ssotOkAgeMs(): number | null {
+	return lastSsotOkAt === null ? null : Math.round(performance.now() - lastSsotOkAt);
+}
+
+function logSsotToApp(msg: string): void {
+	invoke('app_log_from_frontend', { msg: `[ssot] ${globalThis.location?.pathname ?? 'unknown window'}: ${msg}` })
+		.catch((e) => console.warn('[ssot] app_log_from_frontend failed:', e));
+}
+
 /** Fetch the snapshot via the poll-target command and apply it. */
 export async function fetchSsot(reason: SsotDelivery = 'write'): Promise<void> {
 	// Capture the write counter before awaiting: anything written after this
@@ -918,8 +932,14 @@ export async function fetchSsot(reason: SsotDelivery = 'write'): Promise<void> {
 		// line, and nothing branches on it.
 		lastDelivery = reason;
 		applySnapshot(snap, dispatchedAtSeq);
+		lastSsotOkAt = performance.now();
+		if (consecutiveSsotFailures > 0) logSsotToApp(`get_ssot recovered after ${consecutiveSsotFailures} failure(s)`);
+		consecutiveSsotFailures = 0;
 	} catch (e) {
 		console.warn('[ssot] get_ssot failed:', e);
+		consecutiveSsotFailures += 1;
+		// The first of a run, then every 20th (a minute at the poll cadence).
+		if (consecutiveSsotFailures % 20 === 1) logSsotToApp(`get_ssot failed (${consecutiveSsotFailures} in a row): ${e}`);
 	}
 }
 

@@ -176,6 +176,14 @@
 		.catch((e: any) => {
 			for (const w of WIDGET_WINDOWS) w.log(`could not listen for game-monitor-changed: ${e}`);
 		});
+	// Same channel: `overlay_health.rs` sends this with `emit_to("main")`.
+	getCurrentWebviewWindow()
+		.listen<{ label: string; trigger: string }>('overlay-rebuild', (event) => {
+			WIDGET_WINDOWS.find((w) => w.label === event.payload.label)?.onRebuildRequest(event.payload.trigger);
+		})
+		.catch((e: any) => {
+			for (const w of WIDGET_WINDOWS) w.log(`could not listen for overlay-rebuild: ${e}`);
+		});
 
 	// --- Widget config mode (POE-226) ---
 	//

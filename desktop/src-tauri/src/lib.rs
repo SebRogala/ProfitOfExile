@@ -26,6 +26,7 @@ mod mercenary;
 mod modules;
 mod ocr;
 mod overlay_clickthrough;
+mod overlay_health;
 mod overlay_hook;
 mod privacy;
 mod read_hotkey;
@@ -961,6 +962,12 @@ fn set_debug_mode(app: AppHandle, on: bool) {
                 log::warn!("Failed to force-show prompt: {}", e);
             }
         }
+        // And the boss-loot overlay, which the focus poller hides with the rest.
+        if let Some(win) = app.get_webview_window("loot") {
+            if let Err(e) = win.show() {
+                log::warn!("Failed to force-show loot: {}", e);
+            }
+        }
         log::info!("Debug mode ON — overlays force-shown");
     } else {
         log::info!("Debug mode OFF");
@@ -1363,6 +1370,7 @@ pub fn run() {
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
             focus::report_read_editable_focus,
+            overlay_health::overlay_heartbeat,
             read_prompt::poll_read_prompt,
             get_status,
             privacy::get_privacy_state,

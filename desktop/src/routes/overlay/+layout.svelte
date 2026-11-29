@@ -7,7 +7,8 @@
 	// out here. `src/lib/overlay/overlay-tokens.test.ts` fails if this import
 	// goes away.
 	import '../../tokens.css';
-	import { startReadPromptStore, startSsotStore } from '$lib/stores/ssot.svelte';
+	import { ssotOkAgeMs, startReadPromptStore, startSsotStore } from '$lib/stores/ssot.svelte';
+	import { startOverlayHeartbeat } from '$lib/overlay/overlay-heartbeat';
 	import { invoke } from '@tauri-apps/api/core';
 	import { reportEditableFocus } from '$lib/read-prompt/editable-focus';
 
@@ -23,6 +24,16 @@
 	// events are unreliable). onMount is unreliable in overlay windows, so start
 	// the poll from an $effect and return its cleanup.
 	$effect(() => startSsotStore());
+	// Rust's overlay_health check reads this; it ignores windows it does not gate.
+	$effect(() => startOverlayHeartbeat({
+		requestFrame: (callback) => requestAnimationFrame(() => callback()),
+		setTimeout: (callback, ms) => setTimeout(callback, ms),
+		setInterval: (callback, ms) => setInterval(callback, ms),
+		clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
+		ssotAgeMs: ssotOkAgeMs,
+		send: (beat) => invoke('overlay_heartbeat', beat),
+		warn: (msg, e) => console.warn(msg, e)
+	}));
 </script>
 
 <div class="overlay-root">

@@ -62,6 +62,8 @@ windows = { version = "0.58", features = [
     # MonitorFromWindow / GetMonitorInfoW — the focus poller resolves which
     # display the game window is on so capture follows it (POE-237).
     "Win32_Graphics_Gdi",
+    # DwmGetWindowAttribute(DWMWA_CLOAKED) — overlay_health's visibility read-back.
+    "Win32_Graphics_Dwm",
 ] }
 xcap = "0.0.13"
 

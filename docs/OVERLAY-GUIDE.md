@@ -1072,6 +1072,20 @@ runtime failure mode:
   (`AffinityLedger`), so one grab finishing cannot clear it under another
   (desktop M1, 2026-11-12).
 
+- 2026-11-29: every lab overlay stopped showing mid-run while its window
+  existed, its page's JavaScript ran and no `show()` failed; an alt-tab out and
+  back did not restore it, a main-window reload (which rebuilds every overlay)
+  did. The cause, a WebView2 surface that stopped painting or a lost topmost
+  place, is not yet known. `src-tauri/src/overlay_health.rs` measures both
+  every 5 s while the game is focused (read-back of visible/uncloaked and
+  `WS_EX_TOPMOST`, plus a one-frame `requestAnimationFrame` probe the route
+  reports every 10 s), re-shows and re-asserts topmost first, then asks the
+  main window to rebuild that one window (at most once per 10 min), logging
+  each step as `overlay heal:`. Focus transitions log a read-back line as
+  `overlay focus:`. A probe counts only if it ran while the window was seen
+  visible: Tauri's window hide never sets the WebView2 controller's
+  `IsVisible`, so whether a hidden overlay runs frames is not settled.
+
 Do not delete these observations merely because a future code path appears
 simpler; reproduce the Windows behavior first or supersede them with a dated
 regression test/decision.

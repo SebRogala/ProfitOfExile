@@ -574,6 +574,39 @@ describe('game-monitor-changed on a settled window', () => {
 	});
 });
 
+describe('overlay-rebuild from the health check', () => {
+	// keep:critical — silent: a window that stopped painting stays blank until a full main-window reload.
+	it('replaces a settled window with a fresh one', async () => {
+		const first = await settledBuild();
+		ww.onRebuildRequest('animation frame stalled');
+		await vi.advanceTimersByTimeAsync(100);
+		await fire(lastWindow(), 'tauri://created');
+		expect(first.destroy).toHaveBeenCalledTimes(1);
+		expect(h.instances).toHaveLength(2);
+		expect(ww.driver.built()).toBe(true);
+	});
+
+	// keep:critical — irreversible for the session: a rebuild mid-arrangement discards the user's unsaved drag.
+	it('leaves a window alone while its widgets are being arranged', async () => {
+		const first = await settledBuild();
+		configLive = true;
+		ww.onRebuildRequest('not visible');
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(first.destroy).not.toHaveBeenCalled();
+		expect(h.instances).toHaveLength(1);
+	});
+
+	// keep:critical — silent: rebuilding would bring back a window the user switched off.
+	it('does not resurrect a window nothing wants', async () => {
+		const first = await settledBuild();
+		wanted = false;
+		ww.onRebuildRequest('not visible');
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(first.destroy).not.toHaveBeenCalled();
+		expect(h.instances).toHaveLength(1);
+	});
+});
+
 describe('app log channel', () => {
 	it('prefixes the message with the window label', async () => {
 		ww.log('hello');

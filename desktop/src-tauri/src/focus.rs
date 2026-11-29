@@ -115,6 +115,10 @@ fn apply_overlay_focus(app: &AppHandle, overlay_name: &str, gate_met: bool, debu
     }
 }
 
+/// The windows the focus poller shows and hides with the game, and the ones
+/// `overlay_health` watches.
+pub(crate) const FOCUS_GATED_OVERLAYS: &[&str] = &["temple", "mercenary", "lab", "loot", "prompt"];
+
 /// The focus poller's cadence; also the client-rect refresh cadence while the
 /// game is in front. Reversible interim pending the Operator's Windows cost
 /// measurement (POE-272).
@@ -143,6 +147,12 @@ pub(crate) fn spawn_focus_poller(app: AppHandle) {
         let mut was_focused = false;
         #[cfg(windows)]
         let our_pid = std::process::id();
+        #[cfg(windows)]
+        let mut transition_readback: Option<bool> = None;
+        #[cfg(windows)]
+        let mut health_tick: u32 = 0;
+        #[cfg(windows)]
+        let mut heal_states = std::collections::HashMap::new();
 
         loop {
             std::thread::sleep(FOCUS_POLL_INTERVAL);
@@ -151,6 +161,19 @@ pub(crate) fn spawn_focus_poller(app: AppHandle) {
             if stop_rx.try_recv().is_ok() {
                 log::info!("Focus poller stopped");
                 break;
+            }
+
+            #[cfg(windows)]
+            {
+                // A tick after the last transition and before this tick's own:
+                // show/hide from this thread is queued to the event loop.
+                if let Some(focused) = transition_readback.take() {
+                    crate::overlay_health::log_transition(&app, focused);
+                }
+                health_tick = health_tick.wrapping_add(1);
+                if health_tick % crate::overlay_health::HEALTH_CHECK_TICKS == 0 {
+                    crate::overlay_health::check(&app, was_focused, &mut heal_states);
+                }
             }
 
             #[cfg(windows)]
@@ -256,9 +279,10 @@ pub(crate) fn spawn_focus_poller(app: AppHandle) {
                     // stops an overlay click from blanking every overlay, and
                     // NOT holding it is what stops the capture loop from
                     // photographing our own window instead of the game.
-                    for overlay_name in &["temple", "mercenary", "lab", "loot", "prompt"] {
+                    for overlay_name in FOCUS_GATED_OVERLAYS {
                         apply_overlay_focus(&app, overlay_name, is_focused, debug);
                     }
+                    transition_readback = Some(is_focused);
                 }
             }
 

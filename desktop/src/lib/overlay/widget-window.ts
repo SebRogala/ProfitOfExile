@@ -32,6 +32,8 @@ export interface WidgetWindow {
 	readonly configTarget: { label: string; built: () => boolean };
 	/** Handle one `game-monitor-changed` notice. The layout owns the single listener. */
 	onGameMonitorChanged(notice: GameMonitorInfo): void;
+	/** Handle one `overlay-rebuild` request from Rust's `overlay_health` check. */
+	onRebuildRequest(trigger: string): void;
 	/** Guard 6's channel for this window. */
 	log(msg: string): void;
 }
@@ -483,7 +485,11 @@ export function createWidgetWindow(options: WidgetWindowOptions): WidgetWindow {
 			// one that actually frees the label. Tauri's cleanup is async, hence
 			// the re-check rather than a single call.
 			try { await existing.close(); } catch (e) { log(`close attempt ${i + 1} failed: ${e}`); }
-			try { await existing.destroy(); } catch (e) { log(`destroy attempt ${i + 1} failed: ${e}`); }
+			// `close` normally frees the window already, and `destroy` then reports
+			// it gone; that is the expected teardown, not a failure.
+			try { await existing.destroy(); } catch (e) {
+				log(String(e).includes('not found') ? `closed (attempt ${i + 1})` : `destroy attempt ${i + 1} failed: ${e}`);
+			}
 			await new Promise(r => setTimeout(r, 100));
 		}
 		log('window still present after 5 close/destroy rounds — giving the label up');
@@ -557,5 +563,28 @@ export function createWidgetWindow(options: WidgetWindowOptions): WidgetWindow {
 		}
 	}
 
-	return { label, driver, configTarget, onGameMonitorChanged, log };
+	/**
+	 * Rust's health check found this window still faulty after re-showing it
+	 * (`src-tauri/src/overlay_health.rs`): rebuild it, as a main-window reload
+	 * would, through the same driver off/on as the monitor rebuild.
+	 */
+	function onRebuildRequest(trigger: string): void {
+		if (!driver.built()) {
+			log(`health check asked for a rebuild (${trigger}), but no window is built — ignored`);
+			return;
+		}
+		if (options.configLive()) {
+			log(`health check asked for a rebuild (${trigger}) while widgets are being arranged — not rebuilding`);
+			return;
+		}
+		if (!options.wanted()) {
+			log(`health check asked for a rebuild (${trigger}), but nothing wants the window any more — leaving it to the module flag`);
+			return;
+		}
+		log(`health check found the window ${trigger} after re-showing it — rebuilding`);
+		driver.setDesired(false);
+		driver.setDesired(true);
+	}
+
+	return { label, driver, configTarget, onGameMonitorChanged, onRebuildRequest, log };
 }
