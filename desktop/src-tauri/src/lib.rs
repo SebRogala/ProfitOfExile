@@ -1235,7 +1235,15 @@ fn spawn_log_watcher(app: AppHandle) {
                     // the new area. Area detection also runs while OCR is idle.
                     if let Some(change) = client_log::parse_area_change(&line) {
                         let state = app.state::<AppState>();
-                        state.loot.boss.lock().unwrap_or_else(|e| e.into_inner()).observe_area(&change);
+                        let left = state.loot.boss.lock().unwrap_or_else(|e| e.into_inner()).observe_area(&change);
+                        if let Some(id) = left {
+                            let app = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                if let Err(error) = loot_capture::boss_loot_submit(app.clone(), id).await {
+                                    app_log(&app, format!("loot: accept on leaving the zone: {error}"));
+                                }
+                            });
+                        }
                         lab::on_area_change(&app, &change);
                         read_prompt::area_changed(&app);
                     }

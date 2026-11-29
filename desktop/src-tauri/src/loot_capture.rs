@@ -379,13 +379,24 @@ impl LootOwner {
             self.stop();
         }
     }
-    pub fn observe_area(&mut self, area: &crate::client_log::AreaChange<'_>) {
-        self.area = Some(Attribution {
+    /// Records the new area and returns the capture to accept because the
+    /// player left its zone: one in the state Save now is offered for (open,
+    /// no error), whose area or seed differs from `area`.
+    pub fn observe_area(&mut self, area: &crate::client_log::AreaChange<'_>) -> Option<u64> {
+        let entered = Attribution {
             area: area.area.into(),
             level: area.level,
             seed: area.seed.map(|s| s.to_string()),
             profile: crate::loot_profiles::profile_for_area(Some(area)).map(ProfileRef::from),
-        });
+        };
+        let left = self
+            .pending
+            .as_ref()
+            .filter(|p| p.phase == Phase::Open && p.error.is_none())
+            .filter(|p| p.attribution.area != entered.area || p.attribution.seed != entered.seed)
+            .map(|p| p.id);
+        self.area = Some(entered);
+        left
     }
     pub fn begin(
         &mut self,
@@ -1489,6 +1500,49 @@ mod owner_tests {
         owner.pending.as_mut().unwrap().phase = Phase::Open;
         owner.pending.as_mut().unwrap().deadline_ms = Some(u64::MAX);
         assert_eq!(owner.retire_and_due_id(now_ms()), None);
+    }
+    #[test]
+    fn leaving_the_capture_zone_accepts_only_a_capture_offering_save() {
+        fn leave(owner: &mut LootOwner, line: &str) -> Option<u64> {
+            owner.observe_area(&crate::client_log::parse_area_change(line).unwrap())
+        }
+        const HIDEOUT: &str = r#"Generating level 1 area "HideoutLuxurious" with seed 1"#;
+        const SAME_INSTANCE: &str =
+            r#"Generating level 83 area "BetrayalMastermindFight" with seed 42"#;
+        const SAME_AREA_NEW_SEED: &str =
+            r#"Generating level 83 area "BetrayalMastermindFight" with seed 43"#;
+        const NEW_AREA_SAME_SEED: &str = r#"Generating level 83 area "HideoutLuxurious" with seed 42"#;
+        let s = LootSettings::default();
+        let open = |settings: &LootSettings| pending(settings).0.into_inner().unwrap();
+        let (mut accepted, id) = pending(&s);
+        assert_eq!(leave(accepted.get_mut().unwrap(), HIDEOUT), Some(id));
+        let manual = LootSettings { auto_save_seconds: 0, ..s.clone() };
+        let mut no_timer = open(&manual);
+        let no_timer_id = no_timer.pending.as_ref().unwrap().id;
+        assert_eq!(leave(&mut no_timer, HIDEOUT), Some(no_timer_id));
+        assert_eq!(leave(&mut open(&s), SAME_INSTANCE), None);
+        for line in [SAME_AREA_NEW_SEED, NEW_AREA_SAME_SEED] {
+            let mut owner = open(&s);
+            let id = owner.pending.as_ref().unwrap().id;
+            assert_eq!(leave(&mut owner, line), Some(id), "{line}");
+        }
+        assert_eq!(leave(&mut LootOwner::default(), HIDEOUT), None);
+        let mut invalid = open(&s);
+        let invalid_id = invalid.pending.as_ref().unwrap().id;
+        invalid.select(invalid_id, "Cane of Kulemak", 0, &s, 1).unwrap();
+        assert_eq!(leave(&mut invalid, HIDEOUT), None);
+        for phase in [
+            Phase::Reading,
+            Phase::Loading,
+            Phase::Saving,
+            Phase::Saved,
+            Phase::Unreachable,
+            Phase::Rejected,
+        ] {
+            let mut owner = open(&s);
+            owner.pending.as_mut().unwrap().phase = phase;
+            assert_eq!(leave(&mut owner, HIDEOUT), None, "{phase:?}");
+        }
     }
     fn pending(settings: &LootSettings) -> (Mutex<LootOwner>, u64) {
         pending_with_ocr(settings, &["Serpentine Staff", "Allflame Ember of Kulemak"])
