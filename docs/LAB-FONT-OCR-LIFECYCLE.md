@@ -94,9 +94,15 @@ The selected frame follows the POE-397 icon/tooltip flow:
    both sets (`lab::gem_icons`). The set with the lower joint score (the sum of
    the three slots' best RMSE) is chosen; a frame never mixes sets
    ([Game facts](GAME-FACTS.md#gem-choice-screen)).
-2. **Presence gate.** Above `GEM_PANEL_JOINT_RMSE_MAX` (85, provisional, its
-   measurements in its doc comment) a frame judged on a complete reference
-   population is "no gem panel": logged, nothing written, no tooltip read.
+2. **Icon-fit gate.** Panel presence is the probe's (title plus lit CONFIRM).
+   Above `ICON_FIT_JOINT_RMSE_MAX` (85, provisional, its measurements in its
+   doc comment) a frame judged on a complete reference population has icons
+   that do not fit the references (for example a gem with no reference art):
+   each slot's best candidate is logged and every slot is flagged unfit. An
+   unfit slot is never held and keeps any earlier read of that slot in the
+   same context, and the hover read below still runs. With Dev Tools → "Gem
+   band dump" on, the frame and slot crops of the last 8 such presses are
+   kept as `lab-debug/gem-gate-N-frame.png` and `gem-gate-N-slotK.png`.
 3. **Certain or uncertain.** A slot is certain when its second-best reference
    scores at least `UNCERTAIN_MARGIN` times its best, otherwise uncertain with
    its top 3 candidates. The constant in `lab::gem_icons` owns the numerical
@@ -104,7 +110,7 @@ The selected frame follows the POE-397 icon/tooltip flow:
    keeps washed siblings and the reported missing-reference sibling match
    from reading certain. While references are `incomplete` (some art
    failed to load, not a 404) every slot is uncertain, and a frame above the
-   gate is "icon evidence unavailable", not "no gem panel": the true gems may
+   gate is "icon evidence unavailable", with no candidates: the true gems may
    be the ones that failed. With no references loaded at all the same holds.
    Either way no icon slot is held and the hover read below still runs.
 4. **Hover.** Only when the press cursor lies on a slot, the `lab.gem` band of
@@ -151,7 +157,7 @@ future choice.
 - `desktop/src-tauri/src/lab/font_reader.rs`: the font reader.
 - `desktop/src-tauri/src/lab/gem_reader.rs`: the gem reader and its commit.
 - `desktop/src-tauri/src/lab/font_context.rs`: font arm, disarm, read record, finalize and idle timer.
-- `desktop/src-tauri/src/lab/gem_icons.rs`: slot icon matching, set choice, presence gate (pure).
+- `desktop/src-tauri/src/lab/gem_icons.rs`: slot icon matching, set choice, icon-fit gate (pure).
 - `desktop/src-tauri/src/lab/gem_icon_refs.rs`: reference icons from the dictionary and the gem art.
 - `desktop/src-tauri/src/lab/gem_vocab.rs`: vocabulary and icon preload, generation checks.
 - `desktop/src-tauri/src/lab/commands.rs`: gem arm/disarm, lab mode, gem submission.

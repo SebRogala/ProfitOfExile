@@ -267,6 +267,12 @@ level, crafts and options; Dedication adds the corrupted-gem options, Tribute
 enriches lab rewards. An earlier version of this table gave Tribute 8 crafts
 with no source. The Twice Blessed column is the +1 rule, not checked per lab.
 
+The desktop app models a level-83 lab as Dedication or Gift only (the owner's
+decision, 2026-11-29: nobody farms Tribute). `lab_detection.rs` resolves it on
+positive evidence: a corrupted-gem option means Dedication, more than 3 crafts
+remaining means Gift, and any other read leaves the run unresolved and the
+comparator mode unchanged.
+
 The panel hides its "Crafts Remaining" line on the last craft; the parser
 treats an absent line as "one left" and a garbled one as "unknown", which are
 different states (see the type comment in `font_parser.rs`).

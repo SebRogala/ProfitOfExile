@@ -187,7 +187,47 @@ fn consume(app: &AppHandle, token: u64, cursor: Option<(i32, i32)>, prompt: Opti
         lines
     };
     let read = read_gem_frame_with_vocab(&state, token, &grab.image, grab.origin, cursor, lab, vocab, tooltip_ocr);
+    let dump = matches!(read, GemFrameRead::Read { above_gate: Some(_), .. })
+        && state.gem_band_dump.load(Ordering::SeqCst);
     publish_gem_frame(app, token, read, prompt);
+    if dump {
+        let (app, grab, lab) = (app.clone(), Arc::clone(grab), *lab);
+        std::thread::spawn(move || dump_above_gate(&app, &grab.image, &lab));
+    }
+}
+
+/// How many above-gate presses [`dump_above_gate`] keeps.
+const ABOVE_GATE_RING: u32 = 8;
+
+/// Behind Dev Tools → "Gem band dump" (`AppState::gem_band_dump`), off the
+/// dispatcher thread: the frame and the three slot crops of the last
+/// [`ABOVE_GATE_RING`] above-gate presses under `<app_data>/lab-debug/`
+/// (`gem-gate-N-frame.png`, `gem-gate-N-slotK.png`; the mtime dates them),
+/// the evidence to re-measure the gate or find the gem without a reference.
+/// A write failure is logged once per process.
+fn dump_above_gate(app: &AppHandle, frame: &DynamicImage, lab: &LabPlacements) {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Ok(dir) = app.path().app_data_dir() else { return };
+    let dir = dir.join("lab-debug");
+    let n = NEXT.fetch_add(1, Ordering::SeqCst) % ABOVE_GATE_RING;
+    let path = dir.join(format!("gem-gate-{n}-frame.png"));
+    let result = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| {
+        frame.save(&path).map_err(|e| e.to_string())?;
+        for (k, r) in lab.gem_slots.iter().enumerate() {
+            let crop = frame.crop_imm(r[0].max(0) as u32, r[1].max(0) as u32, r[2].max(1) as u32, r[3].max(1) as u32);
+            crop.save(dir.join(format!("gem-gate-{n}-slot{}.png", k + 1))).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    });
+    match result {
+        Ok(()) => app_log(app, format!("lab-debug: above-gate press saved as {}", path.display())),
+        Err(e) => {
+            if !FAILED.swap(true, Ordering::SeqCst) {
+                app_log(app, format!("lab-debug: could not write {}: {e}", path.display()));
+            }
+        }
+    }
 }
 
 fn recognize(app: &AppHandle, once: impl Fn(LogOnce) -> bool, image: &DynamicImage) -> Vec<String> {
@@ -217,6 +257,10 @@ pub(crate) enum GemSlot {
     /// `margin` is the icon margin; a tooltip name has none.
     Certain { name: String, margin: Option<f32>, source: SlotSource },
     Uncertain { candidates: Vec<Candidate> },
+    /// An above-gate press's slot: flagged like an uncertain one but never
+    /// held, since the references do not fit the slots (a gem with no art,
+    /// 2026-11-29).
+    Unfit { candidates: Vec<Candidate> },
 }
 
 /// One press's read of the three slots, as `last_gem_read` keeps it.
@@ -250,12 +294,15 @@ impl LabGemRead {
     /// This read over the previous one of the same context: a slot this press
     /// did not read keeps its previous value, and a slot a tooltip resolved
     /// stays resolved until another tooltip reads it: the tooltip prints the
-    /// name, while an icon match can take a tinted sibling variant.
+    /// name, while an icon match can take a tinted sibling variant. An unfit
+    /// slot keeps any earlier read of it but another unfit one.
     fn over(mut self, previous: Option<&LabGemRead>) -> Self {
         let Some(previous) = previous.filter(|p| p.token == self.token) else { return self };
         for (slot, before) in self.slots.iter_mut().zip(&previous.slots) {
             let keep = match (&*slot, before) {
                 (GemSlot::Unread, _) => true,
+                (GemSlot::Unfit { .. }, GemSlot::Unread | GemSlot::Unfit { .. }) => false,
+                (GemSlot::Unfit { .. }, _) => true,
                 (GemSlot::Certain { source: SlotSource::Tooltip, .. }, _) => false,
                 (_, GemSlot::Certain { source: SlotSource::Tooltip, .. }) => true,
                 _ => false,
@@ -283,16 +330,22 @@ pub(crate) enum TooltipOutcome {
 pub(crate) enum GemFrameRead {
     /// No current vocabulary: skipped.
     NoVocab,
-    /// The presence gate rejected the frame; nothing was written.
-    NoPanel { joint: f32 },
     Read {
         /// `None` when the context or the lab mode changed since the press.
         commit: Option<GemCommit>,
+        /// The icons scored above the gate; every slot was read uncertain.
+        above_gate: Option<AboveGate>,
         /// No icon evidence: the references were not loaded yet, or too
         /// few loaded to judge the frame.
         icons_skipped: bool,
         tooltip: TooltipOutcome,
     },
+}
+
+/// An above-gate press's joint score and each slot's best candidate, for the log.
+pub(crate) struct AboveGate {
+    joint: f32,
+    best: [Option<Candidate>; 3],
 }
 
 /// A committed read, as owned data built with no lab guard held.
@@ -368,10 +421,17 @@ fn read_gem_frame_with_vocab(
     }
     let mut read = LabGemRead { token: captured, set: None, slots: [GemSlot::Unread, GemSlot::Unread, GemSlot::Unread] };
     let mut icons_skipped = vocab.refs.is_none();
+    let mut above_gate = None;
     if let Some(refs) = &vocab.refs {
         let slots = lab.gem_slots.map(|rect| SlotImage::from_frame(image, rect));
         match gem_icons::classify_slots(refs, &slots) {
-            IconRead::NoPanel { joint } => return GemFrameRead::NoPanel { joint },
+            // The frame passed `panel_probe`: the panel is there, its icons
+            // just do not fit, so flag every slot and leave hover to name it.
+            IconRead::AboveGate { set, joint, slots } => {
+                above_gate = Some(AboveGate { joint, best: slots.clone().map(|list| list.first().cloned()) });
+                read.set = Some(set);
+                read.slots = slots.map(|candidates| GemSlot::Unfit { candidates });
+            }
             // No icon evidence either way: read as without references.
             IconRead::Unavailable { .. } => icons_skipped = true,
             IconRead::Panel { set, slots, .. } => {
@@ -397,7 +457,7 @@ fn read_gem_frame_with_vocab(
         }
     };
     let commit = commit_gem_read(state, captured, vocab.generation, &read);
-    GemFrameRead::Read { commit, icons_skipped, tooltip }
+    GemFrameRead::Read { commit, above_gate, icons_skipped, tooltip }
 }
 
 /// Store `read` (merged over the context's previous read) as `last_gem_read`
@@ -437,7 +497,7 @@ pub(crate) fn commit_gem_read(state: &AppState, captured: u64, vocab_gen: u64, r
             *gems = names.clone();
             lab.choice_seq.fetch_add(1, Ordering::SeqCst);
         }
-        let uncertain = std::array::from_fn(|i| matches!(stored.slots[i], GemSlot::Uncertain { .. }));
+        let uncertain = std::array::from_fn(|i| matches!(stored.slots[i], GemSlot::Uncertain { .. } | GemSlot::Unfit { .. }));
         let prompt_changed = crate::read_prompt::gem_read_in(state, uncertain);
         (names, replaced, stored, prompt_changed)
     };
@@ -462,6 +522,10 @@ fn after_commit_check(state: &AppState) {
     }
 }
 
+fn ranked(candidates: &[Candidate]) -> String {
+    candidates.iter().map(|c| format!("{} {:.1}", c.name, c.rmse)).collect::<Vec<_>>().join(", ")
+}
+
 fn describe(read: &LabGemRead) -> String {
     let slots: Vec<String> = read
         .slots
@@ -470,10 +534,8 @@ fn describe(read: &LabGemRead) -> String {
             GemSlot::Unread => "unread".to_string(),
             GemSlot::Certain { name, margin: Some(m), .. } => format!("{} (icon, margin {:.2})", name, m),
             GemSlot::Certain { name, margin: None, .. } => format!("{} (tooltip)", name),
-            GemSlot::Uncertain { candidates } => format!(
-                "uncertain [{}]",
-                candidates.iter().map(|c| format!("{} {:.1}", c.name, c.rmse)).collect::<Vec<_>>().join(", "),
-            ),
+            GemSlot::Uncertain { candidates } => format!("uncertain [{}]", ranked(candidates)),
+            GemSlot::Unfit { candidates } => format!("unfit [{}]", ranked(candidates)),
         })
         .collect();
     format!("{:?} set: {}", read.set, slots.join(" | "))
@@ -530,18 +592,29 @@ fn gem_publication_current(state: &AppState, commit: &GemCommit) -> bool {
 fn publish_gem_frame(app: &AppHandle, token: u64, read: GemFrameRead, prompt: Option<u64>) {
     let (commit, icons_skipped, tooltip) = match read {
         GemFrameRead::NoVocab => return,
-        GemFrameRead::NoPanel { joint } => {
-            app_log(
-                app,
-                format!(
-                    "Gem read: no gem panel (joint icon RMSE {:.1} > {:.1})",
-                    joint,
-                    gem_icons::GEM_PANEL_JOINT_RMSE_MAX,
-                ),
-            );
-            return;
+        GemFrameRead::Read { commit, above_gate, icons_skipped, tooltip } => {
+            if let Some(gate) = above_gate {
+                let best: Vec<String> = gate
+                    .best
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| match c {
+                        Some(c) => format!("slot {} {} {:.1}", i + 1, c.name, c.rmse),
+                        None => format!("slot {} none", i + 1),
+                    })
+                    .collect();
+                app_log(
+                    app,
+                    format!(
+                        "Gem read: icons above the gate (joint icon RMSE {:.1} > {:.1}): {} — all slots uncertain, hover a gem and press",
+                        gate.joint,
+                        gem_icons::ICON_FIT_JOINT_RMSE_MAX,
+                        best.join(" | "),
+                    ),
+                );
+            }
+            (commit, icons_skipped, tooltip)
         }
-        GemFrameRead::Read { commit, icons_skipped, tooltip, .. } => (commit, icons_skipped, tooltip),
     };
     if icons_skipped && once_per_context(&LOGGED, token, LogOnce::NoIcons) {
         app_log(app, "Gem read: icon match skipped, the gem icons are not loaded (or too many failed to load); hover a gem and press".to_string());
@@ -1190,18 +1263,52 @@ mod tests {
         assert!(candidates.iter().any(|c| c.name == "Dark Bargain"), "{candidates:?}");
     }
 
-    #[test]
-    fn panel_chrome_is_no_gem_panel_and_writes_nothing() {
-        let state = test_app_state();
-        let token = arm_gem_context(&state);
-        with_refs(&state, fixture_refs().clone());
-        let chrome = LabPlacements { gem_slots: [530, 628, 728].map(|x| [x - 24, 300 - 24, 48, 48]), ..lab_1080p() };
+    /// Slots on the panel chrome: a frame whose icons score above the gate
+    /// (joint ~148), standing in for a probed panel whose gems the references
+    /// do not fit (2026-11-29: 88.3 on a probed Dedication panel).
+    fn chrome() -> LabPlacements {
+        LabPlacements { gem_slots: [530, 628, 728].map(|x| [x - 24, 300 - 24, 48, 48]), ..lab_1080p() }
+    }
 
-        let read = read_gem_frame(&state, token, &fixture_frame(), (0, 0), None, &chrome, |_| Vec::new());
+    mod keep_regression {
+        use super::*;
 
-        assert!(matches!(read, GemFrameRead::NoPanel { .. }));
-        assert!(held(&state).is_empty());
-        assert_eq!(last(&state), None);
+        #[test]
+        fn a_hovered_slot_above_the_icon_gate_is_held_by_its_tooltip_name() {
+            let state = test_app_state();
+            let token = arm_gem_context(&state);
+            with_refs(&state, fixture_refs().clone());
+            let r = chrome().gem_slots[1];
+
+            let read = read_gem_frame(&state, token, &fixture_frame(), (0, 0), Some((r[0] + r[2] / 2, r[1] + r[3] / 2)), &chrome(), |_| lines(&["Reave of Ruin"]));
+
+            assert_eq!(committed(read).map(|c| c.names), Some(vec!["Reave of Ruin".to_string()]));
+        }
+
+        #[test]
+        fn a_press_above_the_icon_gate_flags_every_slot_uncertain_and_holds_no_icon_guess() {
+            let state = test_app_state();
+            let token = arm_gem_context(&state);
+            with_refs(&state, fixture_refs().clone());
+
+            let commit = committed(read_gem_frame(&state, token, &fixture_frame(), (0, 0), None, &chrome(), |_| Vec::new())).expect("committed");
+
+            assert!(commit.read.slots.iter().all(|s| matches!(s, GemSlot::Unfit { .. })), "{:?}", commit.read);
+            assert!(held(&state).is_empty(), "{:?}", held(&state));
+        }
+
+        #[test]
+        fn an_above_gate_press_keeps_the_held_slots_and_takes_the_hovered_tooltip() {
+            let state = test_app_state();
+            let token = arm_gem_context(&state);
+            with_refs(&state, fixture_refs().clone());
+            committed(press(&state, token, &fixture_frame(), None, &[])).expect("below-gate commit");
+            let r = chrome().gem_slots[1];
+
+            read_gem_frame(&state, token, &fixture_frame(), (0, 0), Some((r[0] + r[2] / 2, r[1] + r[3] / 2)), &chrome(), |_| lines(&["Reave of Ruin"]));
+
+            assert_eq!(held(&state), ["Blade Vortex of the Scythe", "Reave of Ruin", "Blade Flurry of Incision"]);
+        }
     }
 
     /// The fixture population with `failed` names' art failing in transport.

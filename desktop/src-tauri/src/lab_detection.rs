@@ -9,8 +9,11 @@ enum LabKind {
     Offering,
     Dedication,
     Gift,
-    Tribute,
 }
+
+/// The most crafts a Dedication run shows: 2, 3 with Twice Blessed
+/// (docs/GAME-FACTS.md § Divine Font). A higher count is Gift's.
+const DEDICATION_MAX_CRAFTS: i32 = 3;
 
 #[derive(Default)]
 pub struct LabDetection {
@@ -63,18 +66,18 @@ impl LabDetection {
         if !self.in_lab_area || self.kind != Some(LabKind::Offering) {
             return;
         }
-        self.kind = Some(if options.into_iter().any(|option| {
+        // Resolved only on positive evidence: a read with neither (a last
+        // craft, OCR-clipped corrupted options) leaves the run unresolved.
+        if options.into_iter().any(|option| {
             matches!(
                 option,
                 "corrupted_transfigured_reroll" | "corrupted_gem_reroll"
             )
         }) {
-            LabKind::Dedication
-        } else if crafts_remaining.is_some_and(|count| count >= 8) {
-            LabKind::Gift
-        } else {
-            LabKind::Tribute
-        });
+            self.kind = Some(LabKind::Dedication);
+        } else if crafts_remaining.is_some_and(|count| count > DEDICATION_MAX_CRAFTS) {
+            self.kind = Some(LabKind::Gift);
+        }
     }
 
     pub fn reset(&mut self) {
@@ -94,7 +97,6 @@ impl LabDetection {
             LabKind::Offering => None,
             LabKind::Dedication => Some("Dedication"),
             LabKind::Gift => Some("Gift"),
-            LabKind::Tribute => Some("Tribute"),
         }
     }
 
@@ -171,31 +173,25 @@ mod lab_detection_tests {
     }
 
     #[test]
-    fn eight_crafts_identifies_gift() {
-        let mut detection = offering();
-        detection.observe_font(["transform_random"], Some(8));
-        assert_eq!(detection.detected_type(), Some("Gift"));
+    fn a_read_without_corrupted_options_is_gift_only_above_dedications_crafts() {
+        let cases = [(None, None), (Some(3), None), (Some(4), Some("Gift")), (Some(8), Some("Gift")), (Some(9), Some("Gift"))];
+        for (crafts, expected) in cases {
+            let mut detection = offering();
+            detection.observe_font(["transform_random", "transform_direct"], crafts);
+            assert_eq!(detection.detected_type(), expected, "crafts remaining {crafts:?}");
+        }
     }
 
-    #[test]
-    fn twice_blessed_gift_identifies_gift() {
-        let mut detection = offering();
-        detection.observe_font(["transform_random"], Some(9));
-        assert_eq!(detection.detected_type(), Some("Gift"));
-    }
+    mod keep_regression {
+        use super::*;
 
-    #[test]
-    fn seven_crafts_identifies_tribute() {
-        let mut detection = offering();
-        detection.observe_font(["transform_random"], Some(7));
-        assert_eq!(detection.detected_type(), Some("Tribute"));
-    }
-
-    #[test]
-    fn missing_count_uses_ticket_tribute_fallback() {
-        let mut detection = offering();
-        detection.observe_font(["transform_random"], None);
-        assert_eq!(detection.detected_type(), Some("Tribute"));
+        #[test]
+        fn a_corrupted_option_after_an_unresolved_read_identifies_dedication() {
+            let mut detection = offering();
+            detection.observe_font(["transform_random"], Some(2));
+            detection.observe_font(["corrupted_gem_reroll"], Some(1));
+            assert_eq!(detection.detected_type(), Some("Dedication"));
+        }
     }
 
     #[test]

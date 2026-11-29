@@ -2230,6 +2230,25 @@ pub(crate) mod tests {
         assert_eq!(state.lab_settings.lock().unwrap().lab_mode, "Dedication");
     }
 
+    mod keep_regression {
+        use super::*;
+
+        /// 2026-11-29 22:25:30: a Dedication run's last-craft read with its
+        /// corrupted options clipped switched the comparator to Normal.
+        #[test]
+        fn a_clipped_last_craft_read_keeps_the_dedication_mode() {
+            let state = test_app_state();
+            state.lab_settings.lock().unwrap().lab_mode = "Dedication".to_string();
+            crate::record_lab_detection(&state, |detection| {
+                detection.observe_area(83, "EndGame_Labyrinth_boss_3");
+            });
+            crate::record_lab_detection(&state, |detection| {
+                detection.observe_font(["transform_random", "transform_direct"], None);
+            });
+            assert_eq!(state.lab_settings.lock().unwrap().lab_mode, "Dedication");
+        }
+    }
+
     #[test]
     fn lab_detection_mode_flip_invalidates_dictionary_generation() {
         use std::sync::atomic::Ordering;

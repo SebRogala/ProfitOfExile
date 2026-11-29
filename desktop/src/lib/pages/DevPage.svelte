@@ -162,7 +162,7 @@
 
 	<section class="test">
 		<h2>Gem Band Dump</h2>
-		<p class="hint">While a gem scan runs, writes the raw gem-tooltip band crop of the last 40 ticks to %APPDATA%\profitofexile\lab-debug\gem-band-NN.png — the exact image the OCR was handed. Off at every start.</p>
+		<p class="hint">While a gem scan runs, writes the raw gem-tooltip band crop of the last 40 ticks to %APPDATA%\profitofexile\lab-debug\gem-band-NN.png — the exact image the OCR was handed. When an icon read lands above the fit gate, also writes that press's full frame and slot crops to lab-debug\gem-gate-N-frame.png and gem-gate-N-slotK.png (last 8 presses). Off at every start.</p>
 		<label class="toggle">
 			<input type="checkbox" bind:checked={bandDump} onchange={setBandDump} />
 			Write band crops

@@ -43,12 +43,14 @@ const TOP_CANDIDATES: usize = 3;
 /// each uncertain slot as its flagged best candidate.
 pub(crate) const UNCERTAIN_MARGIN: f32 = 1.4;
 
-/// The presence gate: above this sum of the three slots' best RMSE (chosen
-/// set, 48 px) the frame holds no gem panel and the reader writes nothing.
+/// The icon-fit gate: above this sum of the three slots' best RMSE (chosen
+/// set, 48 px) the slots do not fit the references and no slot is certain.
+/// Panel presence is `panel_probe`'s (title plus lit CONFIRM) and the reader
+/// only sees probed frames, so the gate never discards one.
 ///
-/// **PROVISIONAL**, measured 2026-11-13 on the POE-397 corpus (frames
-/// 0000-0012; the corpus has no options-screen frame, so that negative is
-/// still the open in-game check):
+/// **PROVISIONAL.** The value was set 2026-11-13 as a presence gate on the
+/// POE-397 corpus (frames 0000-0012), where 85 is close to the geometric mean
+/// of the gem screen's 53.9 and the closest non-panel region's 128.1:
 ///
 /// | Frame / region | Joint best RMSE |
 /// |---|---|
@@ -58,8 +60,10 @@ pub(crate) const UNCERTAIN_MARGIN: f32 = 1.4;
 /// | 0012 CONFIRM / CRAFT buttons | 131.5 |
 /// | 0000 quest-tracker text on dark | 145.6 |
 ///
-/// 85 is close to the geometric mean of 53.9 and 128.1.
-pub(crate) const GEM_PANEL_JOINT_RMSE_MAX: f32 = 85.0;
+/// As a fit threshold it is unmeasured: 2026-11-29 app logs show probed
+/// panels at 86.4 (read at or below 85 on the press 3 s later) and 88.3 (a
+/// Dedication panel, every press), with no capture of either.
+pub(crate) const ICON_FIT_JOINT_RMSE_MAX: f32 = 85.0;
 
 /// Which half of the gem dictionary a Font frame shows. A frame never mixes
 /// them (docs/GAME-FACTS.md § Divine Font).
@@ -224,9 +228,9 @@ pub(crate) enum IconSlot {
 /// The icon verdict on a frame's three slots.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum IconRead {
-    /// The chosen set's joint score is above the presence gate, judged on a
-    /// complete reference population.
-    NoPanel { joint: f32 },
+    /// The chosen set's joint score is above the gate, judged on a complete
+    /// reference population: each slot's best candidates, none certain.
+    AboveGate { set: GemSet, joint: f32, slots: [Vec<Candidate>; 3] },
     /// The references cannot support the gate: none loaded, or the population
     /// is incomplete and nothing matched (the true gems may be the missing
     /// ones). Neither a panel nor its absence; no slot is guessed.
@@ -242,7 +246,7 @@ pub(crate) enum IconRead {
 }
 
 /// Classify the three slots: choose the set by the joint score, apply the
-/// presence gate, then call each slot certain or uncertain.
+/// icon-fit gate, then call each slot certain or uncertain.
 pub(crate) fn classify_slots(refs: &GemIconRefs, slots: &[SlotImage; 3]) -> IconRead {
     let ranked: Vec<(GemSet, [Vec<Candidate>; 3], f32)> = [GemSet::Normal, GemSet::Transfigured]
         .into_iter()
@@ -261,11 +265,15 @@ fn classify_ranked(refs: &GemIconRefs, ranked: &[(GemSet, [Vec<Candidate>; 3], f
         return IconRead::Unavailable { joint: f32::INFINITY };
     };
     let (set, lists, joint) = chosen;
-    if *joint > GEM_PANEL_JOINT_RMSE_MAX {
+    if *joint > ICON_FIT_JOINT_RMSE_MAX {
         return if refs.incomplete {
             IconRead::Unavailable { joint: *joint }
         } else {
-            IconRead::NoPanel { joint: *joint }
+            IconRead::AboveGate {
+                set: *set,
+                joint: *joint,
+                slots: lists.clone().map(|list| list.into_iter().take(TOP_CANDIDATES).collect()),
+            }
         };
     }
     let other_joint = ranked.iter().find(|r| r.0 != *set).map(|r| r.2);
@@ -393,7 +401,7 @@ pub(crate) mod tests {
         let read = classify_slots(fixture_refs(), &slots_of(&frame, rects));
 
         eprintln!("blend: {read:?}");
-        let IconRead::Panel { slots, .. } = &read else { panic!("the blend failed the presence gate: {read:?}") };
+        let IconRead::Panel { slots, .. } = &read else { panic!("the blend scored above the gate: {read:?}") };
         for slot in slots {
             let IconSlot::Uncertain { candidates } = slot else { panic!("a blend was read as certain: {slot:?}") };
             let names: Vec<&str> = candidates.iter().map(|c| c.name.as_str()).collect();
@@ -402,17 +410,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn panel_chrome_above_the_slots_is_no_gem_panel() {
+    fn panel_chrome_above_the_slots_is_above_the_gate() {
         let rects = [530, 628, 728].map(|x| [x - 24, 300 - 24, 48, 48]);
 
         let read = classify_slots(fixture_refs(), &slots_of(&fixture_frame(), rects));
 
         eprintln!("chrome: {read:?}");
-        assert!(matches!(read, IconRead::NoPanel { .. }), "{read:?}");
+        assert!(matches!(read, IconRead::AboveGate { .. }), "{read:?}");
     }
 
     #[test]
-    fn an_empty_failed_population_is_unavailable_not_no_panel() {
+    fn an_empty_failed_population_is_unavailable_not_above_the_gate() {
         let refs = GemIconRefs { normal: Vec::new(), transfigured: Vec::new(), incomplete: true };
         let rects = placements_for(Some(&screen(1920, 1080, 0.9))).lab.gem_slots;
 
@@ -422,7 +430,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_incomplete_population_with_no_match_is_unavailable_not_no_panel() {
+    fn an_incomplete_population_with_no_match_is_unavailable_not_above_the_gate() {
         let refs = crate::lab::gem_icon_refs::tests::fixture_refs_marked_incomplete();
         let rects = [530, 628, 728].map(|x| [x - 24, 300 - 24, 48, 48]);
 
@@ -458,7 +466,7 @@ pub(crate) mod tests {
     const GOLD: [u8; 3] = [230, 180, 60];
     const WHITE: [u8; 3] = [255, 255, 255];
     /// Slots 1 and 2 of a synthetic frame: clean, so the frame passes the
-    /// presence gate on its transfigured set.
+    /// icon-fit gate on its transfigured set.
     const FILLER: [&str; 2] = ["Blade Vortex of the Scythe", "Reave of Refraction"];
 
     /// The sibling pairs whose reference icons are closest (Lab RMSE of the
@@ -626,7 +634,7 @@ pub(crate) mod tests {
     fn gem_icon_pair_rmse_report() {
         let refs = crate::lab::gem_icon_refs::tests::fixture_refs_transfigured();
         // The report repeats clean filler crops across hundreds of rows. Reuse
-        // their rankings without bypassing the production presence/certainty rules.
+        // their rankings without bypassing the production gate/certainty rules.
         let mut ranked_crops: Vec<(*const GemIconRefs, SlotImage, Vec<Candidate>)> = Vec::new();
         let mut row = |population: &GemIconRefs, label: &str, truth: &str, frame: &DynamicImage, rects: [[i32; 4]; 3], i: usize| {
             let slots = slots_of(frame, rects);
@@ -649,7 +657,7 @@ pub(crate) mod tests {
                     IconSlot::Certain { name, .. } => format!("CERTAIN-WRONG({name})"),
                     IconSlot::Uncertain { .. } => "uncertain".to_string(),
                 },
-                IconRead::NoPanel { .. } => "no-panel".to_string(),
+                IconRead::AboveGate { .. } => "above-gate".to_string(),
                 IconRead::Unavailable { .. } => "unavailable".to_string(),
             };
             println!(
