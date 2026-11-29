@@ -244,7 +244,12 @@ export function isDoorDirection(direction: string): boolean {
 
 /** Whether a room's own connections include a secret passage (upstream roomHasSecretPassage). */
 export function hasSecretPassage(connections: RoomConnection[]): boolean {
-	return connections.some((c) => c.direction === 'C');
+	return secretPassageTarget(connections) !== null;
+}
+
+/** The room a room's secret passage (its 'C' connection) leads to, or null when it has none. */
+export function secretPassageTarget(connections: RoomConnection[]): string | null {
+	return connections.find((c) => c.direction === 'C')?.roomId ?? null;
 }
 
 /**

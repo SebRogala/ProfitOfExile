@@ -2,7 +2,7 @@
 	import { getContext, untrack } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import CompassOverlay from '$lib/compass/CompassOverlay.svelte';
-	import { resolvePreset, getDoorExitLocations, getVisibleContentLocations, hasSecretPassage } from '$lib/compass/room-presets';
+	import { resolvePreset, getDoorExitLocations, getVisibleContentLocations, secretPassageTarget } from '$lib/compass/room-presets';
 	import {
 		resolveRouteDoors,
 		getNextExitText,
@@ -59,6 +59,7 @@
 	let entryDirection = $derived(routeDoors.entry);
 	// Route guidance needs no preset: a room without one keeps its layout direction.
 	let targetDirection = $derived(navDirection);
+	let secretTarget = $derived(currentRoom ? secretPassageTarget(navState.exitDirections.get(currentRoom.id) ?? []) : null);
 	// Content positions shown only for the loot the room holds; 'C' as the way
 	// on is a secret passage, which turns non-major content into the target.
 	let contents = $derived<ContentLocation[]>(
@@ -66,12 +67,15 @@
 			? getVisibleContentLocations(
 					preset,
 					currentRoom.contents,
-					hasSecretPassage(navState.exitDirections.get(currentRoom.id) ?? []),
+					secretTarget !== null,
 					navDirection === 'C',
 				)
 			: [],
 	);
 	let exitText = $derived(getNextExitText(navState));
+	let secretText = $derived(
+		secretTarget ? `Secret passage${currentRoom?.secret_passage ? `: ${currentRoom.secret_passage}` : ''} → room ${secretTarget}` : '',
+	);
 	let roomName = $derived(currentRoom?.name ?? '');
 	let areaCode = $derived(preset?.areaCode ?? currentRoom?.areacode ?? '');
 	let contentNames = $derived(currentRoom ? getRoomContents(navState, currentRoom.id) : []);
@@ -166,8 +170,12 @@
 				<div class="shrine-warn shrine-{shrineCorner} shrine-{shrineSize}" class:shrine-taken={shrineTakenInRoom}>D</div>
 			{/if}
 		</div>
-		{#if exitText && mode === 'minimap'}
+		<!-- A way on through the secret passage is named once, by the secret line. -->
+		{#if exitText && mode === 'minimap' && !(secretText && navDirection === 'C')}
 			<div class="exit-text">{exitText}</div>
+		{/if}
+		{#if secretText}
+			<div class="exit-text secret">{secretText}</div>
 		{/if}
 	{:else if configMode}
 		<p class="placeholder">{label}</p>
@@ -235,6 +243,13 @@
 		padding: 2px 6px;
 		background: rgba(13, 13, 21, 0.85);
 		border-radius: 3px;
+	}
+
+	/* Not uppercased, so poelab's passage name reads verbatim. */
+	.exit-text.secret {
+		font-size: 12px;
+		text-transform: none;
+		letter-spacing: normal;
 	}
 </style>
 

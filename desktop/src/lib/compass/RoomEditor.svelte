@@ -60,11 +60,15 @@
 
 	const gauntletOptions = ['', 'Trap gauntlet', 'Escort gauntlet'];
 	const puzzleOptions = ['', 'Switch puzzle', 'Lever puzzle'];
-	const secretOptions = ['', 'Well', 'Loose Grating', 'Hidden Switch', 'Crumbling Wall'];
+	const secretOptions = ['', 'Well', 'Loose Grating', 'Hidden Switch', 'Crumbling Wall', 'Fountain'];
 
 	let gauntletValue = $state('');
 	let puzzleValue = $state('');
 	let secretPassage = $state('');
+	// A passage name poelab uses that the list lacks still shows and survives a save.
+	let secretChoices = $derived(
+		room.secret_passage && !secretOptions.includes(room.secret_passage) ? [...secretOptions, room.secret_passage] : secretOptions,
+	);
 
 	$effect(() => {
 		gauntletValue = room.contents.find(c => c.toLowerCase().includes('gauntlet')) ?? '';
@@ -173,7 +177,7 @@
 		<div class="section-label">Secret Passage</div>
 		<Select
 			bind:value={secretPassage}
-			options={secretOptions.map(o => ({ value: o, label: o || 'None' }))}
+			options={secretChoices.map(o => ({ value: o, label: o || 'None' }))}
 		/>
 	</div>
 
