@@ -2,6 +2,7 @@ package lab
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 )
@@ -179,4 +180,40 @@ func SanitizeLayout(layout *LabLayout) {
 			layout.Rooms[i].Contents[j] = htmlTagPattern.ReplaceAllString(layout.Rooms[i].Contents[j], "")
 		}
 	}
+}
+
+// RelabelExits reassigns which door direction each of a room's exits uses.
+// exits must name every target of the room's regular (non-'C') exits exactly
+// once, each under a distinct compass direction: a relabel, never an added or
+// removed connection. The secret passage ('C') is not editable here and is kept.
+func RelabelExits(room *LabRoom, exits map[string]string) error {
+	remaining := make(map[string]int)
+	regular := 0
+	for dir, target := range room.Exits {
+		if dir != "C" {
+			remaining[target]++
+			regular++
+		}
+	}
+	for dir, target := range exits {
+		if dir == "C" || !validDirections[dir] {
+			return fmt.Errorf("room %s exits: invalid direction %q", room.ID, dir)
+		}
+		if _, ok := remaining[target]; !ok {
+			return fmt.Errorf("room %s exits: no exit to room %q; only directions can change", room.ID, target)
+		}
+		remaining[target]--
+	}
+	for _, left := range remaining {
+		if left != 0 {
+			return fmt.Errorf("room %s exits: must name each of its %d exits once", room.ID, regular)
+		}
+	}
+
+	relabeled := maps.Clone(exits)
+	if target, ok := room.Exits["C"]; ok {
+		relabeled["C"] = target
+	}
+	room.Exits = relabeled
+	return nil
 }

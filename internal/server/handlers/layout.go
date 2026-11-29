@@ -126,7 +126,9 @@ func UploadLayout(repo *lab.LayoutRepository, pub mercure.Publisher) http.Handle
 }
 
 // PatchRoom handles PATCH /api/lab/layout/{difficulty}/room/{roomId}.
-// Updates a single room's areacode, contents, or secret_passage in today's layout.
+// Updates a single room's areacode, contents, secret_passage, or the door
+// direction of each regular exit (exits, validated by lab.RelabelExits) in
+// today's layout.
 func PatchRoom(repo *lab.LayoutRepository, pub mercure.Publisher) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		raw := chi.URLParam(r, "difficulty")
@@ -151,9 +153,10 @@ func PatchRoom(repo *lab.LayoutRepository, pub mercure.Publisher) http.HandlerFu
 
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
 		type patchRequest struct {
-			AreaCode      *string  `json:"areacode,omitempty"`
-			Contents      []string `json:"contents,omitempty"`
-			SecretPassage *string  `json:"secret_passage,omitempty"`
+			AreaCode      *string           `json:"areacode,omitempty"`
+			Contents      []string          `json:"contents,omitempty"`
+			SecretPassage *string           `json:"secret_passage,omitempty"`
+			Exits         map[string]string `json:"exits,omitempty"`
 		}
 		var patch patchRequest
 		if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
@@ -172,6 +175,12 @@ func PatchRoom(repo *lab.LayoutRepository, pub mercure.Publisher) http.HandlerFu
 		found := false
 		for i := range layout.Rooms {
 			if layout.Rooms[i].ID == roomId {
+				if patch.Exits != nil {
+					if err := lab.RelabelExits(&layout.Rooms[i], patch.Exits); err != nil {
+						jsonError(w, http.StatusBadRequest, err.Error())
+						return
+					}
+				}
 				if patch.AreaCode != nil {
 					layout.Rooms[i].AreaCode = *patch.AreaCode
 				}

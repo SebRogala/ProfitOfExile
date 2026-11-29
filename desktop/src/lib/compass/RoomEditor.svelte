@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { getPresetsByName, getDoorExitLocations, getContentLocations, defaultEditorAreaCode, hasGoldenDoor as roomHasGoldenDoor, type RoomPreset } from './room-presets';
+	import { getPresetsByName, getPresetByAreaCode, DOOR_DIRECTIONS, getDoorExitLocations, getContentLocations, defaultEditorAreaCode, hasGoldenDoor as roomHasGoldenDoor, type RoomPreset } from './room-presets';
 	import Select from '$lib/components/Select.svelte';
 	import RoomMinimap from './RoomMinimap.svelte';
 	import { resolveRouteDoors, type LabLayoutRoom } from './navigation';
@@ -75,6 +75,36 @@
 		puzzleValue = room.contents.find(c => c.toLowerCase().includes('puzzle')) ?? '';
 		secretPassage = room.secret_passage ?? '';
 	});
+
+	// The door each regular exit leaves by, editable because poelab sometimes puts
+	// an exit on the wrong door. The secret passage ('C') is not edited here.
+	type ExitDoor = { roomId: string; direction: string };
+	let exitDoors = $state<ExitDoor[]>([]);
+	let originalExitDoors = $derived(
+		Object.entries(room.exits)
+			.filter(([direction]) => direction !== 'C')
+			.map(([direction, roomId]) => ({ roomId, direction })),
+	);
+	$effect(() => {
+		exitDoors = originalExitDoors.map((e) => ({ ...e }));
+	});
+	let exitsChanged = $derived(exitDoors.some((e, i) => e.direction !== originalExitDoors[i]?.direction));
+	// The selected variant's doors, else all eight; a door an exit already uses stays offered.
+	let doorChoices = $derived.by(() => {
+		const doors: string[] = [...(getPresetByAreaCode(selectedAreaCode)?.doorLocations ?? DOOR_DIRECTIONS)];
+		for (const e of exitDoors) if (!doors.includes(e.direction)) doors.push(e.direction);
+		return doors;
+	});
+	const roomName = (id: string) => rooms.find((r) => r.id === id)?.name ?? 'unknown room';
+
+	/** Moves exit `index` to `direction`; an exit already there takes the vacated door. */
+	function setExitDoor(index: number, direction: string) {
+		const vacated = exitDoors[index].direction;
+		const other = exitDoors.findIndex((e, i) => i !== index && e.direction === direction);
+		if (other >= 0) exitDoors[other].direction = vacated;
+		exitDoors[index].direction = direction;
+	}
+
 	let saving = $state(false);
 	let error = $state('');
 
@@ -97,6 +127,7 @@
 					areacode: selectedAreaCode,
 					contents: newContents,
 					secret_passage: secretPassage || null,
+					...(exitsChanged && { exits: Object.fromEntries(exitDoors.map((e) => [e.direction, e.roomId])) }),
 				}),
 			});
 			if (!res.ok) {
@@ -172,6 +203,21 @@
 			/>
 		</div>
 	</div>
+
+	{#if exitDoors.length > 0}
+		<div class="section">
+			<div class="section-label">Exit Doors</div>
+			{#each exitDoors as exit, i (exit.roomId + i)}
+				<div class="exit-row" data-target={exit.roomId}>
+					<span class="exit-target">#{exit.roomId} {roomName(exit.roomId)}</span>
+					<Select
+						bind:value={() => exit.direction, (d) => setExitDoor(i, d)}
+						options={doorChoices.map((d) => ({ value: d, label: d }))}
+					/>
+				</div>
+			{/each}
+		</div>
+	{/if}
 
 	<div class="section">
 		<div class="section-label">Secret Passage</div>
@@ -303,6 +349,19 @@
 	.picker-row {
 		display: flex;
 		gap: 6px;
+	}
+
+	.exit-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+		margin-bottom: 4px;
+	}
+
+	.exit-target {
+		font-size: 0.75rem;
+		color: var(--color-lab-text, #e4e4e7);
 	}
 
 	.actions {

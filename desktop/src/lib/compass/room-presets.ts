@@ -137,6 +137,8 @@ export interface RoomConnection {
 }
 
 const REGULAR_DIRECTIONS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+/** The eight compass directions a door can sit at. */
+export const DOOR_DIRECTIONS: readonly Direction[] = REGULAR_DIRECTIONS as Direction[];
 
 /** Squared step distance around the eight-point compass (upstream costBetweenDirections). */
 function costBetweenDirections(d1: string, d2: string): number {
