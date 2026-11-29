@@ -235,7 +235,7 @@ func loadTradeDataNear(ctx context.Context, pool *pgxpool.Pool, scope league.Sco
 			r.Listings = nil
 		}
 		if r.Listings != nil {
-			r.Signals = trade.ComputeSignals(r.Listings, uniqueAccounts)
+			r.Signals = trade.ComputeSignals(r.Listings, trade.SellerCounts{Unique: uniqueAccounts})
 		}
 		results = append(results, r)
 	}

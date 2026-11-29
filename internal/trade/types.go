@@ -78,10 +78,45 @@ type TradeListingDetail struct {
 
 // TradeSignals are derived market health indicators computed from the top listings.
 type TradeSignals struct {
-	SellerConcentration string `json:"sellerConcentration"` // NORMAL, CONCENTRATED, MONOPOLY
+	SellerConcentration string `json:"sellerConcentration"` // NORMAL, CONCENTRATED, THIN, MONOPOLY
 	CheapestStaleness   string `json:"cheapestStaleness"`   // FRESH, AGING, STALE
 	PriceOutlier        bool   `json:"priceOutlier"`        // cheapest < 50% of median top 10
 	UniqueAccounts      int    `json:"uniqueAccounts"`      // distinct sellers in top 10
+	TopSellerListings   int    `json:"topSellerListings"`   // listings of the busiest seller in top 10; 0 = not recorded
+}
+
+// SellerCounts summarises the sellers of one fetched listing sample without
+// keeping their names. TopListings 0 means the count was not recorded
+// (stored rows and desktop builds from before it existed).
+type SellerCounts struct {
+	Unique      int
+	TopListings int
+}
+
+// ClassifySellerConcentration reads the seller spread of a listing sample.
+// MONOPOLY: one seller holds more than half of the listings, and at least two.
+// Otherwise by distinct sellers: NORMAL (8+), CONCENTRATED (5-7), THIN (<5).
+// An unrecorded TopListings is replaced by the fewest listings the busiest of
+// Unique sellers can hold, ceil(listings/Unique), so one seller with several
+// listings still reads as MONOPOLY.
+func ClassifySellerConcentration(listingCount int, sellers SellerCounts) string {
+	if listingCount == 0 {
+		return "NORMAL"
+	}
+	top := sellers.TopListings
+	if sellers.Unique > 0 {
+		top = max(top, (listingCount+sellers.Unique-1)/sellers.Unique)
+	}
+	switch {
+	case top >= 2 && 2*top > listingCount:
+		return "MONOPOLY"
+	case sellers.Unique >= 8:
+		return "NORMAL"
+	case sellers.Unique >= 5:
+		return "CONCENTRATED"
+	default:
+		return "THIN"
+	}
 }
 
 // SearchResponse is the parsed result of a GGG trade search call.
@@ -106,8 +141,8 @@ func ParseCacheKey(key string) (gem, variant string) {
 }
 
 // ComputeSignals derives market health signals from the top listings and the
-// count of distinct sellers among them (seller names are never kept).
-func ComputeSignals(listings []TradeListingDetail, uniqueAccounts int) TradeSignals {
+// seller counts among them (seller names are never kept).
+func ComputeSignals(listings []TradeListingDetail, sellers SellerCounts) TradeSignals {
 	if len(listings) == 0 {
 		return TradeSignals{
 			SellerConcentration: "NORMAL",
@@ -117,18 +152,7 @@ func ComputeSignals(listings []TradeListingDetail, uniqueAccounts int) TradeSign
 		}
 	}
 
-	unique := uniqueAccounts
-
-	// Seller concentration.
-	var concentration string
-	switch {
-	case unique >= 8:
-		concentration = "NORMAL"
-	case unique >= 5:
-		concentration = "CONCENTRATED"
-	default:
-		concentration = "MONOPOLY"
-	}
+	concentration := ClassifySellerConcentration(len(listings), sellers)
 
 	// Cheapest listing staleness (listings are assumed price-sorted asc).
 	age := time.Since(listings[0].IndexedAt)
@@ -150,7 +174,8 @@ func ComputeSignals(listings []TradeListingDetail, uniqueAccounts int) TradeSign
 		SellerConcentration: concentration,
 		CheapestStaleness:   staleness,
 		PriceOutlier:        outlier,
-		UniqueAccounts:      unique,
+		UniqueAccounts:      sellers.Unique,
+		TopSellerListings:   sellers.TopListings,
 	}
 }
 
@@ -168,7 +193,7 @@ func NormalizeToChaos(price float64, currency string, divineRate float64) float6
 // docs/TRADE-LIFECYCLE.md#trade-price-definition (POE-302).
 const tradePriceListingCount = 3
 
-func BuildResult(gem, variant, league string, sr SearchResponse, listings []TradeListingDetail, uniqueAccounts int, divineRate float64) *TradeLookupResult {
+func BuildResult(gem, variant, league string, sr SearchResponse, listings []TradeListingDetail, sellers SellerCounts, divineRate float64) *TradeLookupResult {
 	// Normalize all listing prices to chaos.
 	for i := range listings {
 		listings[i].ChaosPrice = NormalizeToChaos(listings[i].Price, listings[i].Currency, divineRate)
@@ -210,7 +235,7 @@ func BuildResult(gem, variant, league string, sr SearchResponse, listings []Trad
 		result.MedianTop10 = medianChaosPrice(listings)
 	}
 
-	result.Signals = ComputeSignals(listings, uniqueAccounts)
+	result.Signals = ComputeSignals(listings, sellers)
 
 	return result
 }

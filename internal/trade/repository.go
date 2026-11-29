@@ -112,7 +112,7 @@ func (r *Repository) LatestLookups(ctx context.Context, scope league.Scope, hour
 			r.Listings = nil // non-fatal: listings may be malformed
 		}
 		if r.Listings != nil {
-			r.Signals = ComputeSignals(r.Listings, uniqueAccounts)
+			r.Signals = ComputeSignals(r.Listings, SellerCounts{Unique: uniqueAccounts})
 		}
 		results = append(results, r)
 	}

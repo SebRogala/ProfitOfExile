@@ -1,6 +1,6 @@
 use chrono::Utc;
 
-use super::types::{CheapestStaleness, SellerConcentration, TradeListingDetail, TradeLookupResult, TradeSignals};
+use super::types::{CheapestStaleness, SellerConcentration, SellerCounts, TradeListingDetail, TradeLookupResult, TradeSignals};
 use super::url::trade_search_url;
 
 // Trade price definition: docs/TRADE-LIFECYCLE.md#trade-price-definition.
@@ -24,7 +24,7 @@ pub fn build_result(
     query_id: &str,
     total: i32,
     mut listings: Vec<TradeListingDetail>,
-    unique_accounts: i32,
+    sellers: SellerCounts,
     divine_rate: f64,
 ) -> TradeLookupResult {
     for l in &mut listings {
@@ -53,7 +53,7 @@ pub fn build_result(
         .map(|l| l.chaos_price)
         .collect();
     let median_top3 = median_chaos_price(&cheapest);
-    let signals = compute_signals(&listings, unique_accounts);
+    let signals = compute_signals(&listings, sellers);
 
     TradeLookupResult {
         gem: gem.to_string(),
@@ -73,21 +73,33 @@ pub fn build_result(
     }
 }
 
-/// Compute market health signals from the top listings and the count of
-/// distinct sellers among them (seller names are never kept).
+/// Read the seller spread of a listing sample.
+/// Mirrors Go's ClassifySellerConcentration in types.go, which owns the rule.
+fn classify_seller_concentration(listing_count: i32, sellers: SellerCounts) -> SellerConcentration {
+    let mut top = sellers.top_listings;
+    if sellers.unique > 0 {
+        top = top.max((listing_count + sellers.unique - 1) / sellers.unique);
+    }
+    if top >= 2 && 2 * top > listing_count {
+        SellerConcentration::Monopoly
+    } else if sellers.unique >= 8 {
+        SellerConcentration::Normal
+    } else if sellers.unique >= 5 {
+        SellerConcentration::Concentrated
+    } else {
+        SellerConcentration::Thin
+    }
+}
+
+/// Compute market health signals from the top listings and the seller counts
+/// among them (seller names are never kept).
 /// Mirrors Go's ComputeSignals in types.go.
-pub fn compute_signals(listings: &[TradeListingDetail], unique_accounts: i32) -> TradeSignals {
+pub fn compute_signals(listings: &[TradeListingDetail], sellers: SellerCounts) -> TradeSignals {
     if listings.is_empty() {
         return TradeSignals::default();
     }
 
-    let unique = unique_accounts;
-
-    let concentration = match unique {
-        u if u >= 8 => SellerConcentration::Normal,
-        u if u >= 5 => SellerConcentration::Concentrated,
-        _ => SellerConcentration::Monopoly,
-    };
+    let concentration = classify_seller_concentration(listings.len() as i32, sellers);
 
     let age = Utc::now() - listings[0].indexed_at;
     let staleness = match age.num_hours() {
@@ -104,7 +116,8 @@ pub fn compute_signals(listings: &[TradeListingDetail], unique_accounts: i32) ->
         seller_concentration: concentration,
         cheapest_staleness: staleness,
         price_outlier: outlier,
-        unique_accounts: unique,
+        unique_accounts: sellers.unique,
+        top_seller_listings: sellers.top_listings,
     }
 }
 
@@ -152,7 +165,7 @@ mod tests {
 
     #[test]
     fn zero_result_lookup_serializes_captured_league_without_url() {
-        let built = build_result("Gem", "20/20", "League A", "", 0, vec![], 0, 0.0);
+        let built = build_result("Gem", "20/20", "League A", "", 0, vec![], SellerCounts::default(), 0.0);
         let json = serde_json::to_value(built).unwrap();
         assert_eq!(json["tradeUrl"], "");
         assert_eq!(json["league"], "League A");
@@ -191,7 +204,7 @@ mod tests {
             gem_quality: 20,
             corrupted: false,
         }).collect();
-        build_result("Gem", "20/20", "Test League", "query", 10, listings, 1, vector.divine_rate)
+        build_result("Gem", "20/20", "Test League", "query", 10, listings, SellerCounts { unique: 1, top_listings: 1 }, vector.divine_rate)
     }
 
     mod keep_happy {
@@ -214,7 +227,7 @@ mod tests {
             )).unwrap();
             assert!(!vectors.is_empty());
             for v in &vectors {
-                let result = build_result("Gem", "20/20", &v.league, &v.query_id, 0, vec![], 0, 0.0);
+                let result = build_result("Gem", "20/20", &v.league, &v.query_id, 0, vec![], SellerCounts::default(), 0.0);
                 assert_eq!(result.trade_url, v.trade_url);
             }
         }
@@ -224,6 +237,8 @@ mod tests {
         struct SignalVector {
             name: String,
             unique_accounts: i32,
+            #[serde(default)]
+            top_seller_listings: i32,
             cheapest_age_minutes: i64,
             chaos_prices: Vec<f64>,
             seller_concentration: String,
@@ -249,17 +264,19 @@ mod tests {
                     gem_quality: 20,
                     corrupted: false,
                 }).collect();
-                let want_unique = if let Some(first) = listings.first_mut() {
+                let (want_unique, want_top) = if let Some(first) = listings.first_mut() {
                     first.indexed_at = now - chrono::Duration::minutes(v.cheapest_age_minutes);
-                    v.unique_accounts
+                    (v.unique_accounts, v.top_seller_listings)
                 } else {
-                    0
+                    (0, 0)
                 };
-                let got = serde_json::to_value(compute_signals(&listings, v.unique_accounts)).unwrap();
+                let sellers = SellerCounts { unique: v.unique_accounts, top_listings: v.top_seller_listings };
+                let got = serde_json::to_value(compute_signals(&listings, sellers)).unwrap();
                 assert_eq!(got["sellerConcentration"], v.seller_concentration.as_str(), "{}", v.name);
                 assert_eq!(got["cheapestStaleness"], v.cheapest_staleness.as_str(), "{}", v.name);
                 assert_eq!(got["priceOutlier"], v.price_outlier, "{}", v.name);
                 assert_eq!(got["uniqueAccounts"], want_unique, "{}", v.name);
+                assert_eq!(got["topSellerListings"], want_top, "{}", v.name);
             }
         }
     }

@@ -268,9 +268,6 @@ func TestTradeSubmit_CacheKeyMatchesCompareEnrichment(t *testing.T) {
 	if result.PriceFloor != 42.5 {
 		t.Errorf("cached PriceFloor = %f, want 42.5 — data integrity lost in submit pipeline", result.PriceFloor)
 	}
-	if result.Signals.SellerConcentration != "NORMAL" {
-		t.Errorf("cached Signals.SellerConcentration = %q, want %q", result.Signals.SellerConcentration, "NORMAL")
-	}
 }
 
 func TestTradeSubmit_OverwritesExistingCacheEntry(t *testing.T) {
@@ -329,8 +326,8 @@ func TestTradeSubmit_OverwritesExistingCacheEntry(t *testing.T) {
 	if cached.Total != 25 {
 		t.Errorf("cached Total = %d, want 25 (updated value)", cached.Total)
 	}
-	if cached.Signals.SellerConcentration != "CONCENTRATED" {
-		t.Errorf("cached SellerConcentration = %q, want %q", cached.Signals.SellerConcentration, "CONCENTRATED")
+	if cached.Signals.CheapestStaleness != "AGING" {
+		t.Errorf("cached CheapestStaleness = %q, want AGING (updated value)", cached.Signals.CheapestStaleness)
 	}
 
 	// Cache should still have only 1 entry (overwrite, not duplicate).
@@ -382,5 +379,48 @@ func TestTradeSubmit_MultipleGems(t *testing.T) {
 		if result.Variant != g.variant {
 			t.Errorf("cached Variant = %q, want %q", result.Variant, g.variant)
 		}
+	}
+}
+
+// keep:critical — silent: a desktop build from before THIN submits its own
+// "MONOPOLY" for three listings from three sellers, and a submitted seller count
+// above the listing count would read as a healthy book; either way the shared
+// cache would mislabel that gem in every user's analysis.
+func TestKeepCritical_TradeSubmitReclassifiesSubmittedSellerConcentration(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		listings int
+		signals  trade.TradeSignals
+		want     string
+	}{
+		{"pre-THIN build's MONOPOLY for three sellers", 3, trade.TradeSignals{SellerConcentration: "MONOPOLY", UniqueAccounts: 3}, "THIN"},
+		{"more sellers than listings", 3, trade.TradeSignals{SellerConcentration: "NORMAL", UniqueAccounts: 10}, "THIN"},
+		{"busiest seller holding more than the one listing", 1, trade.TradeSignals{SellerConcentration: "MONOPOLY", UniqueAccounts: 1, TopSellerListings: 5}, "THIN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := trade.NewTradeCache(10, league.Historical("Mirage"))
+			router := submitRouter(cache, nil)
+			submitted := trade.TradeLookupResult{League: "Mirage", Gem: "Arc", Variant: "20/20", Total: tc.listings, FetchedAt: time.Now()}
+			for i := range tc.listings {
+				price := float64(10 + i)
+				submitted.Listings = append(submitted.Listings, trade.TradeListingDetail{Price: price, Currency: "chaos", ChaosPrice: price})
+			}
+			submitted.Signals = tc.signals
+			submitted.Signals.CheapestStaleness = "FRESH"
+			body, _ := json.Marshal(submitted)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/trade/submit", strings.NewReader(string(body))))
+			if w.Code != http.StatusNoContent {
+				t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusNoContent, w.Body.String())
+			}
+
+			cached, ok := cache.Get(trade.CacheKey("Arc", "20/20"))
+			if !ok {
+				t.Fatal("expected submitted result to be cached")
+			}
+			if cached.Signals.SellerConcentration != tc.want {
+				t.Errorf("cached SellerConcentration = %q, want %s", cached.Signals.SellerConcentration, tc.want)
+			}
+		})
 	}
 }

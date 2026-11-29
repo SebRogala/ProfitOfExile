@@ -250,13 +250,13 @@ func tradeDataWeight(ageSeconds float64) float64 {
 }
 
 // applyTradeMultipliers adjusts the sell probability factor based on trade signals.
-// MONOPOLY: 0.8x, CONCENTRATED: 0.9x, STALE: 0.9x, FRESH: 1.05x.
+// MONOPOLY: 0.8x, CONCENTRATED and THIN: 0.9x, STALE: 0.9x, FRESH: 1.05x.
 // Result is clamped to [0.3, 1.0].
 func applyTradeMultipliers(base float64, signals trade.TradeSignals) float64 {
 	switch signals.SellerConcentration {
 	case "MONOPOLY":
 		base *= 0.8
-	case "CONCENTRATED":
+	case "CONCENTRATED", "THIN":
 		base *= 0.9
 	}
 

@@ -42,6 +42,18 @@ pub struct TradeSignals {
     pub cheapest_staleness: CheapestStaleness,
     pub price_outlier: bool,
     pub unique_accounts: i32,
+    /// Listings of the busiest seller among the fetched sample; the server
+    /// classifies seller concentration from it (see Go ClassifySellerConcentration).
+    #[serde(default)]
+    pub top_seller_listings: i32,
+}
+
+/// Seller counts of one fetched listing sample; names are never kept.
+/// Mirrors Go's trade.SellerCounts.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SellerCounts {
+    pub unique: i32,
+    pub top_listings: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -49,6 +61,7 @@ pub struct TradeSignals {
 pub enum SellerConcentration {
     Normal,
     Concentrated,
+    Thin,
     Monopoly,
 }
 
@@ -67,6 +80,7 @@ impl Default for TradeSignals {
             cheapest_staleness: CheapestStaleness::Fresh,
             price_outlier: false,
             unique_accounts: 0,
+            top_seller_listings: 0,
         }
     }
 }

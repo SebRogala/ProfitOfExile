@@ -882,7 +882,7 @@ func TestComputeGemFeatures_EmptyTradeResult_MatchesNoTradeEntry(t *testing.T) {
 	mc := testMarketContext()
 
 	empty := trade.BuildResult("Spark of Nova", "20/20", "Mirage",
-		trade.SearchResponse{QueryID: "q", Total: 0}, []trade.TradeListingDetail{}, 0, 200)
+		trade.SearchResponse{QueryID: "q", Total: 0}, []trade.TradeListingDetail{}, trade.SellerCounts{}, 200)
 	snapTime := empty.FetchedAt.Add(time.Minute) // fresh: weight 1.0
 	tc := newTestTradeCache(map[string]*trade.TradeLookupResult{
 		trade.CacheKey("Spark of Nova", "20/20"): empty,
@@ -994,6 +994,15 @@ func TestApplyTradeMultipliers_CONCENTRATED(t *testing.T) {
 	// 1.0 * 0.9 = 0.9
 	if math.Abs(got-0.9) > 0.001 {
 		t.Errorf("CONCENTRATED: applyTradeMultipliers(1.0) = %f, want 0.9", got)
+	}
+}
+
+func TestKeepRegression_ApplyTradeMultipliersWeighsThinBelowMonopoly(t *testing.T) {
+	signals := trade.TradeSignals{SellerConcentration: "THIN", CheapestStaleness: ""}
+	got := applyTradeMultipliers(1.0, signals)
+	// Few sellers but none dominant: the CONCENTRATED weight, not MONOPOLY's 0.8.
+	if math.Abs(got-0.9) > 0.001 {
+		t.Errorf("THIN: applyTradeMultipliers(1.0) = %f, want 0.9", got)
 	}
 }
 

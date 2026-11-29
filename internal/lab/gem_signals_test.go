@@ -841,6 +841,19 @@ func TestAdjustSellabilityForTrade_CONCENTRATED(t *testing.T) {
 	}
 }
 
+func TestKeepRegression_AdjustSellabilityForTradeDocksThinLikeConcentrated(t *testing.T) {
+	f := GemFeature{
+		TradeDataAvailable:       true,
+		TradeDataAge:             60,
+		TradeSellerConcentration: "THIN",
+	}
+	got, _ := adjustSellabilityForTrade(80, f)
+	// 80 - 10 = 70
+	if got != 70 {
+		t.Errorf("THIN: adjustSellabilityForTrade(80) = %d, want 70 (-10)", got)
+	}
+}
+
 func TestAdjustSellabilityForTrade_STALE(t *testing.T) {
 	f := GemFeature{
 		TradeDataAvailable:     true,
@@ -957,6 +970,20 @@ func TestClassifySellConfidence_MONOPOLY_FairToRisky(t *testing.T) {
 	}
 	if note == "" {
 		t.Error("MONOPOLY FAIR→RISKY: note should be non-empty")
+	}
+}
+
+func TestKeepRegression_ClassifySellConfidenceSkipsMonopolyDowngradeForThin(t *testing.T) {
+	f := GemFeature{
+		TradeDataAvailable:       true,
+		TradeDataAge:             60,
+		TradeSellerConcentration: "THIN",
+		TradePriceOutlier:        true,
+	}
+	// Base SAFE; a thin book with no dominant seller has no MONOPOLY downgrade.
+	got, note := classifySellConfidence(0.9, 0.95, f)
+	if got != "SAFE" || note != "" {
+		t.Errorf("THIN: got %q (%q), want SAFE with no note", got, note)
 	}
 }
 

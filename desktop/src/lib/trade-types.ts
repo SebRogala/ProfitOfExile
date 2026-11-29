@@ -32,7 +32,7 @@ export interface TradeListingDetail {
 }
 
 export interface TradeSignals {
-	sellerConcentration: 'NORMAL' | 'CONCENTRATED' | 'MONOPOLY';
+	sellerConcentration: 'NORMAL' | 'CONCENTRATED' | 'THIN' | 'MONOPOLY';
 	cheapestStaleness: 'FRESH' | 'AGING' | 'STALE';
 	priceOutlier: boolean;
 	uniqueAccounts: number;

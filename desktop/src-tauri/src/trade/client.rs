@@ -348,11 +348,11 @@ impl TradeApiClient {
             .await?;
 
         let mut listings = Vec::with_capacity(raw.items.len());
-        let mut sellers = std::collections::HashSet::with_capacity(raw.items.len());
+        let mut sellers: std::collections::HashMap<String, i32> = std::collections::HashMap::with_capacity(raw.items.len());
         for item in raw.items {
             match serde_json::from_value::<GggFetchEntry>(item) {
                 Ok(entry) => {
-                    sellers.insert(entry.listing.account.name.clone());
+                    *sellers.entry(entry.listing.account.name.clone()).or_default() += 1;
                     listings.push(parse_listing_entry(entry));
                 }
                 Err(e) => {
@@ -374,7 +374,10 @@ impl TradeApiClient {
             &raw.query_id,
             raw.total as i32,
             listings,
-            sellers.len() as i32,
+            super::types::SellerCounts {
+                unique: sellers.len() as i32,
+                top_listings: sellers.values().copied().max().unwrap_or(0),
+            },
             divine_chaos_rate,
         ))
     }

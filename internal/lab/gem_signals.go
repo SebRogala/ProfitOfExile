@@ -212,7 +212,8 @@ func quickSellUndercutFactor(listings int, tier, signal string) float64 {
 //   - CASCADE regime: always RISKY (listing-depth-based, not trade-data-based)
 //
 // Trade overrides (applied when TradeDataAvailable && TradeDataAge < 5400):
-//   - MONOPOLY: SAFE→FAIR, FAIR→RISKY (hard override)
+//   - MONOPOLY: SAFE→FAIR, FAIR→RISKY (hard override); THIN has no override:
+//     few sellers but none sets the price
 //   - PriceOutlier + MONOPOLY: always RISKY
 //   - STALE cheapest: SAFE→FAIR
 //   - FRESH cheapest on borderline RISKY: promote to FAIR if sellProb >= 0.5 && stabilityDisc >= 0.7
@@ -276,7 +277,7 @@ func classifySellConfidence(sellProb, stabilityDisc float64, f GemFeature) (stri
 
 // adjustSellabilityForTrade applies trade signal adjustments to the base sellability score.
 // Only applied when TradeDataAvailable && TradeDataAge < 5400 (90min).
-// Adjustments: MONOPOLY -20, CONCENTRATED -10, STALE -10, FRESH +5.
+// Adjustments: MONOPOLY -20, CONCENTRATED and THIN -10, STALE -10, FRESH +5.
 // Result is clamped to [0, 100]. Always returns a valid label.
 func adjustSellabilityForTrade(score int, f GemFeature) (int, string) {
 	if !f.TradeDataAvailable || f.TradeDataAge >= 5400 {
@@ -288,7 +289,7 @@ func adjustSellabilityForTrade(score int, f GemFeature) (int, string) {
 	switch f.TradeSellerConcentration {
 	case "MONOPOLY":
 		adjusted -= 20
-	case "CONCENTRATED":
+	case "CONCENTRATED", "THIN":
 		adjusted -= 10
 	}
 

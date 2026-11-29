@@ -235,6 +235,14 @@ func tradeSubmitHandler(cache *trade.TradeCache, scope league.Scope, enqueue fun
 		if len(result.Listings) > 20 {
 			result.Listings = result.Listings[:20]
 		}
+		// Desktop builds from before THIN submit MONOPOLY for any book under
+		// five sellers; the server rule owns what enters the shared cache. A
+		// sample holds no more sellers, nor busiest-seller listings, than listings.
+		result.Signals.UniqueAccounts = min(result.Signals.UniqueAccounts, len(result.Listings))
+		result.Signals.TopSellerListings = min(result.Signals.TopSellerListings, len(result.Listings))
+		result.Signals.SellerConcentration = trade.ClassifySellerConcentration(len(result.Listings), trade.SellerCounts{
+			Unique: result.Signals.UniqueAccounts, TopListings: result.Signals.TopSellerListings,
+		})
 		if result.PriceFloor < 0 {
 			result.PriceFloor = 0
 		}

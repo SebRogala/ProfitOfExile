@@ -81,7 +81,7 @@
 			// Trade data available — use real market data
 			let base = td.signals.priceOutlier ? td.medianTop10 : td.priceFloor;
 			if (td.signals.sellerConcentration === 'MONOPOLY') base *= 0.85;
-			else if (td.signals.sellerConcentration === 'CONCENTRATED') base *= 0.95;
+			else if (td.signals.sellerConcentration === 'CONCENTRATED' || td.signals.sellerConcentration === 'THIN') base *= 0.95;
 			if (td.total < 5) base *= 0.90; // thin market
 			return base;
 		}
@@ -266,7 +266,7 @@
 
 	function concentrationClass(c: TradeSignals['sellerConcentration']): string {
 		if (c === 'MONOPOLY') return 'signal-red';
-		if (c === 'CONCENTRATED') return 'signal-yellow';
+		if (c === 'CONCENTRATED' || c === 'THIN') return 'signal-yellow';
 		return 'signal-green';
 	}
 
@@ -479,7 +479,7 @@
 										<span class="trade-delta" class:trade-delta-positive={td.priceFloor - gem.roi > 0} class:trade-delta-negative={td.priceFloor - gem.roi < 0}>
 											{td.priceFloor - gem.roi > 0 ? '+' : ''}{fmtPrice(td.priceFloor - gem.roi)}c vs ninja
 										</span>
-										<Tooltip text="Seller concentration: {td.signals.uniqueAccounts} unique accounts in top 10"><span class="trade-signal-badge {concentrationClass(td.signals.sellerConcentration)}">
+										<Tooltip text="Seller concentration: {td.signals.uniqueAccounts} sellers across the {td.listings.length} cheapest listings; MONOPOLY means one seller holds most of them."><span class="trade-signal-badge {concentrationClass(td.signals.sellerConcentration)}">
 											{td.signals.sellerConcentration}
 										</span></Tooltip>
 										{#if td.signals.priceOutlier}

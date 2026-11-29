@@ -340,12 +340,12 @@ func TestFetch_ReturnsDistinctSellerCountWithoutNames(t *testing.T) {
 	}))
 	defer server.Close()
 
-	listings, uniqueAccounts, _, err := testTradeClient(t, server).Fetch(context.Background(), "qid", []string{"a", "b", "c", "d"})
+	listings, sellers, _, err := testTradeClient(t, server).Fetch(context.Background(), "qid", []string{"a", "b", "c", "d"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if uniqueAccounts != 3 {
-		t.Errorf("uniqueAccounts = %d, want 3 (alpha, beta and the empty name; alpha's second listing is not a new seller)", uniqueAccounts)
+	if want := (SellerCounts{Unique: 3, TopListings: 2}); sellers != want {
+		t.Errorf("sellers = %+v, want %+v (alpha, beta and the empty name; alpha holds two listings)", sellers, want)
 	}
 	data, err := json.Marshal(listings)
 	if err != nil {
@@ -353,6 +353,30 @@ func TestFetch_ReturnsDistinctSellerCountWithoutNames(t *testing.T) {
 	}
 	if strings.Contains(string(data), "seller-") || strings.Contains(string(data), `"account"`) {
 		t.Errorf("listings JSON = %s, want no seller name or account key", data)
+	}
+}
+
+// keep:critical — a counted null entry adds a seller and a 0-chaos listing, so
+// the cheapest price and seller concentration served for the gem are wrong.
+func TestFetch_SkipsNullAndPricelessEntries(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"result":[
+			null,
+			{"listing":{"account":{"name":"seller-alpha"},"price":{"amount":10,"currency":"chaos"}}},
+			{}
+		]}`))
+	}))
+	defer server.Close()
+
+	listings, sellers, _, err := testTradeClient(t, server).Fetch(context.Background(), "qid", []string{"a", "b", "c"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := (SellerCounts{Unique: 1, TopListings: 1}); sellers != want {
+		t.Errorf("sellers = %+v, want %+v", sellers, want)
+	}
+	if len(listings) != 1 || listings[0].Price != 10 {
+		t.Errorf("listings = %+v, want only the 10 chaos listing", listings)
 	}
 }
 

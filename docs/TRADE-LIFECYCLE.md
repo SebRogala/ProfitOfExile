@@ -123,6 +123,26 @@ combines these listing sets. Submitted results accept listing corruption flags
 as supplied, however, so the shared cache does not guarantee homogeneous flags.
 POE-302 adds no corruption filter.
 
+### Seller concentration
+
+**Current behavior (2026-11-29):** Go `trade.ClassifySellerConcentration` owns the
+rule; Rust `trade::signals` mirrors it, and both read the expected outcomes from
+`internal/trade/testdata/trade-signal-vectors.json`. Each lookup counts sellers
+over its fetched sample, the cheapest ten listings at most, never the whole book:
+`uniqueAccounts` (distinct sellers) and `topSellerListings` (listings of the busiest
+seller). Seller names are counted at fetch and never kept; the Go fetch skips a
+null or priceless entry.
+
+- `MONOPOLY`: the busiest seller holds more than half of the sample and at least two listings.
+- Otherwise `NORMAL` (8+ sellers), `CONCENTRATED` (5–7) or `THIN` (fewer than 5).
+
+Stored rows record no `topSellerListings`, so database-warmed results and desktop
+builds that predate it use the fewest listings the busiest seller can hold,
+ceil(listings / sellers). The server caps both counts at the submitted listing count
+and reclassifies each submitted result before it enters the shared cache. In analysis, `MONOPOLY` costs 0.8× sell probability, −20
+sellability and the SAFE→FAIR→RISKY downgrade; `THIN` and `CONCENTRATED` cost 0.9×
+and −10 with no downgrade.
+
 ### Mercenary capture trade links
 
 **Current behavior:** Implemented (POE-202; automatic search removed by POE-392). Desktop-only; the server knows nothing about mercenary listings.

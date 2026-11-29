@@ -1916,7 +1916,7 @@ mod tests {
             ] {
                 assert_eq!(crate::trade::url::trade_search_url(league), expected_base, "shared helper: {league}");
                 let result = crate::trade::signals::build_result(
-                    "Gem", "20/20", league, "query-id", 0, vec![], 0, 0.0,
+                    "Gem", "20/20", league, "query-id", 0, vec![], crate::trade::types::SellerCounts::default(), 0.0,
                 );
                 assert_eq!(result.trade_url, format!("{expected_base}/query-id"), "saved search: {league}");
 

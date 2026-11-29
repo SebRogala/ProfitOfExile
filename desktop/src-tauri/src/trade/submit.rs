@@ -96,7 +96,7 @@ mod trade_submit_tests {
     }
 
     async fn submit_responses_in_league(responses: &[(u16, &str)], current_name: &str) -> (Vec<String>, usize, Vec<String>) {
-        let result = crate::trade::signals::build_result("Gem", "20/20", "League A", "", 0, vec![], 0, 0.0);
+        let result = crate::trade::signals::build_result("Gem", "20/20", "League A", "", 0, vec![], crate::trade::types::SellerCounts::default(), 0.0);
         submit_captured(&result, responses, current_name).await
     }
 
@@ -177,6 +177,7 @@ mod trade_submit_tests {
         let body = requests[0].split_once("\r\n\r\n").unwrap().1;
         let json: serde_json::Value = serde_json::from_str(body).unwrap();
         assert_eq!(json["signals"]["uniqueAccounts"], 2);
+        assert_eq!(json["signals"]["topSellerListings"], 2, "Alice's two listings reach the server's concentration rule");
         let listings = json["listings"].as_array().unwrap();
         assert_eq!(listings.len(), 3);
         assert!(listings.iter().all(|l| l.get("account").is_none()), "no seller name is submitted: {body}");

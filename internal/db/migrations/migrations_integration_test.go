@@ -828,7 +828,8 @@ func TestTradeLookupsUniqueAccountsMigrationStripsNamesAndKeepsConcentration(t *
 			t.Errorf("TradeSellerConcentration = %q, want CONCENTRATED", features[0].TradeSellerConcentration)
 		}
 		// Base 0.5+0.5*5/45 for 10 listings, then CONCENTRATED (x0.9) and STALE
-		// (x0.9) = 0.45; a count read as 0 (MONOPOLY, x0.8) gives 0.40.
+		// (x0.9) = 0.45. A count read as 0 reads THIN at the same x0.9, so the
+		// concentration checks above, not this factor, catch a lost count.
 		const wantSellProbabilityFactor = 0.45
 		if got := features[0].SellProbabilityFactor; math.Abs(got-wantSellProbabilityFactor) > 1e-9 {
 			t.Errorf("SellProbabilityFactor = %v, want %v", got, wantSellProbabilityFactor)

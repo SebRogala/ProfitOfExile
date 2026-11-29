@@ -474,7 +474,7 @@
 
 	function concentrationClass(c: TradeSignals['sellerConcentration']): string {
 		if (c === 'MONOPOLY') return 'signal-red';
-		if (c === 'CONCENTRATED') return 'signal-yellow';
+		if (c === 'CONCENTRATED' || c === 'THIN') return 'signal-yellow';
 		return 'signal-green';
 	}
 
@@ -700,7 +700,7 @@
 											{td.priceFloor - gem.roi > 0 ? '+' : ''}{fmtPrice(td.priceFloor - gem.roi)}c vs ninja
 										</span>
 										<span class="trade-signal-badge {concentrationClass(td.signals.sellerConcentration)}"
-											title="Seller concentration: {td.signals.uniqueAccounts} unique accounts in top 10">
+											title="Seller concentration: {td.signals.uniqueAccounts} sellers across the {td.listings.length} cheapest listings; MONOPOLY means one seller holds most of them.">
 											{td.signals.sellerConcentration}
 										</span>
 										{#if td.signals.priceOutlier}

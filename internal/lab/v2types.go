@@ -117,7 +117,7 @@ type GemFeature struct {
 	StabilityDiscount     float64 // 0.7-1.0, from CVShort (6h)
 
 	// Trade-enriched fields (populated when TradeCache has fresh data for this gem).
-	TradeSellerConcentration string  // NORMAL/CONCENTRATED/MONOPOLY/"" (no data)
+	TradeSellerConcentration string  // NORMAL/CONCENTRATED/THIN/MONOPOLY/"" (no data)
 	TradeCheapestStaleness   string  // FRESH/AGING/STALE/""
 	TradePriceOutlier        bool    // cheapest < 50% of median top 10
 	TradePriceFloor          float64 // 0 = no data
