@@ -2,6 +2,7 @@ package temple
 
 import (
 	"reflect"
+	"regexp"
 	"testing"
 	"time"
 )
@@ -62,7 +63,7 @@ func TestBuild_untieredRoomIsServedNotDropped(t *testing.T) {
 		room("Locus of Corruption (Tier 3)", 800, 2000),
 		room("Apex of Atzoatl", 10, 700),
 		room("Halls", 10, 700),
-	}, nil, nil)
+	}, nil, nil, 30)
 
 	if len(m.Rooms) != 3 {
 		t.Fatalf("rooms = %d, want all 3 served", len(m.Rooms))
@@ -82,7 +83,7 @@ func TestBuild_floorIsTheMedianOfTheRoomLines(t *testing.T) {
 		room("C (Tier 2)", 10, 700),
 		room("D (Tier 2)", 10, 700),
 		room("Locus of Corruption (Tier 3)", 800, 2000),
-	}, nil, nil)
+	}, nil, nil, 30)
 
 	if m.Floor != 10 {
 		t.Errorf("Floor = %v, want 10 (the median room price)", m.Floor)
@@ -99,24 +100,47 @@ func floorOfTen(extra Line) []Line {
 	return []Line{room("A (Tier 1)", 10, 700), room("B (Tier 1)", 10, 700), extra}
 }
 
-func TestBuild_roomAtExactlyFourTimesTheFloorIsAboveIt(t *testing.T) {
-	// The boundary is inclusive: a 24h median of exactly 4x the floor is a sale.
+func TestBuild_KeepHappy_roomAtExactlyOneDivinePremiumIsSellable(t *testing.T) {
 	m := Build("Allflame", floorOfTen(room("Boundary (Tier 3)", 10, 700)), nil,
-		map[string]float64{roomKey("Boundary (Tier 3)"): 40})
+		map[string]float64{roomKey("Boundary (Tier 3)"): 40}, 30)
 
 	got := roomsByName(m)["Boundary (Tier 3)"]
-	if !got.AboveFloor {
-		t.Errorf("a room whose 24h median is exactly 4x the floor (%v) reported aboveFloor = false", m.Floor)
+	if !got.AboveFloor || got.SaleDelta != 30 {
+		t.Errorf("median 40, floor 10, divine 30: aboveFloor %v, saleDelta %v; want true, 30", got.AboveFloor, got.SaleDelta)
 	}
 }
 
-func TestBuild_roomMedianJustBelowFourTimesTheFloorReportsNoSale(t *testing.T) {
-	m := Build("Allflame", floorOfTen(room("Boundary (Tier 3)", 10, 700)), nil,
-		map[string]float64{roomKey("Boundary (Tier 3)"): 39.9})
+func TestBuild_KeepCritical_subDivineNoiseReportsNoSale(t *testing.T) {
+	// Wrong eligibility silently feeds a plausible sale value into valuation.
+	m := Build("Allflame", floorOfTen(room("Toxic Grove (Tier 1)", 10, 700)), nil,
+		map[string]float64{roomKey("Toxic Grove (Tier 1)"): 96.75}, 173.5)
 
-	got := roomsByName(m)["Boundary (Tier 3)"]
+	got := roomsByName(m)["Toxic Grove (Tier 1)"]
 	if got.AboveFloor || got.SaleDelta != 0 {
-		t.Errorf("room with a 24h median of 39.9 against a floor of 10 = aboveFloor %v, saleDelta %v; want false, 0", got.AboveFloor, got.SaleDelta)
+		t.Errorf("Toxic Grove half-divine premium: aboveFloor %v, saleDelta %v; want false, 0", got.AboveFloor, got.SaleDelta)
+	}
+}
+
+func TestBuild_KeepRegression_doryaniAtHighFloorRemainsSellable(t *testing.T) {
+	name := "Doryani's Institute (Tier 3)"
+	m := Build("Covens", []Line{room("A (Tier 1)", 125, 700), room("B (Tier 1)", 125, 700), room(name, 125, 700)}, nil,
+		map[string]float64{roomKey(name): 330}, 173.5)
+	got := roomsByName(m)[name]
+	if m.Floor != 125 || !got.AboveFloor || got.SaleDelta != 205 {
+		t.Errorf("Doryani median 330, divine 173.5: floor %v, aboveFloor %v, saleDelta %v; want 125, true, 205", m.Floor, got.AboveFloor, got.SaleDelta)
+	}
+}
+
+func TestBuild_KeepCritical_unavailableDivineRateClosesEverySale(t *testing.T) {
+	// An open gate without a rate silently gives valuation an unsupported sale.
+	for _, rate := range []float64{0, -1} {
+		m := Build("Allflame", floorOfTen(room("Locus of Corruption (Tier 3)", 1000, 700)), nil,
+			map[string]float64{roomKey("Locus of Corruption (Tier 3)"): 900}, rate)
+		for _, got := range m.Rooms {
+			if got.AboveFloor || got.SaleDelta != 0 {
+				t.Errorf("divine %v, %s: aboveFloor %v, saleDelta %v; want false, 0", rate, got.Name, got.AboveFloor, got.SaleDelta)
+			}
+		}
 	}
 }
 
@@ -124,7 +148,7 @@ func TestBuild_singleCheapPrintOverAFloorPricedDayIsNotASale(t *testing.T) {
 	// The defect this rule fixes: Toxic Grove and friends printing 20 c once
 	// against a 10 c floor while the day sat at the floor. They are noise.
 	m := Build("Allflame", floorOfTen(room("Toxic Grove (Tier 3)", 20, 700)), nil,
-		map[string]float64{roomKey("Toxic Grove (Tier 3)"): 10})
+		map[string]float64{roomKey("Toxic Grove (Tier 3)"): 10}, 30)
 
 	got := roomsByName(m)["Toxic Grove (Tier 3)"]
 	if got.AboveFloor || got.SaleDelta != 0 {
@@ -135,13 +159,13 @@ func TestBuild_singleCheapPrintOverAFloorPricedDayIsNotASale(t *testing.T) {
 	}
 }
 
-func TestBuild_newestPrintAboveTheMultipleDoesNotOpenTheGateWhenTheMedianIsAtTheFloor(t *testing.T) {
-	// A one-hour spike well past 4x: the gate reads the day, not the hour.
+func TestBuild_newestPrintAboveThePremiumDoesNotOpenTheGateWhenTheMedianIsAtTheFloor(t *testing.T) {
+	// A one-hour spike past the premium: the gate reads the day, not the hour.
 	m := Build("Allflame", floorOfTen(room("Spike (Tier 3)", 80, 700)), nil,
-		map[string]float64{roomKey("Spike (Tier 3)"): 10})
+		map[string]float64{roomKey("Spike (Tier 3)"): 10}, 30)
 
-	if got := roomsByName(m)["Spike (Tier 3)"]; got.AboveFloor {
-		t.Errorf("a room printing 80 once over a 10 c day reported aboveFloor = true; the gate read the newest print")
+	if got := roomsByName(m)["Spike (Tier 3)"]; got.AboveFloor || got.SaleDelta != 0 {
+		t.Errorf("a room printing 80 once over a 10 c day = aboveFloor %v, saleDelta %v; want false, 0", got.AboveFloor, got.SaleDelta)
 	}
 }
 
@@ -149,7 +173,7 @@ func TestBuild_saleDeltaIsTheMedianMinusTheFloor(t *testing.T) {
 	// The value reads the same number the gate does, so the newest print (12,
 	// here a dip) neither shrinks nor inflates the sale.
 	m := Build("Allflame", floorOfTen(room("Crucible of Flame (Tier 3)", 12, 700)), nil,
-		map[string]float64{roomKey("Crucible of Flame (Tier 3)"): 45})
+		map[string]float64{roomKey("Crucible of Flame (Tier 3)"): 45}, 30)
 
 	got := roomsByName(m)["Crucible of Flame (Tier 3)"]
 	if !got.AboveFloor || got.SaleDelta != 35 {
@@ -164,7 +188,7 @@ func TestBuild_roomWithNoWindowPrintsIsGatedAndValuedOnItsNewestPrint(t *testing
 	// Cold start: the window holds prints for another room but none for Locus,
 	// so Locus falls back to its newest print for both the gate and the value.
 	m := Build("Allflame", floorOfTen(room("Locus of Corruption (Tier 3)", 853.6, 2489)), nil,
-		map[string]float64{roomKey("A (Tier 1)"): 10})
+		map[string]float64{roomKey("A (Tier 1)"): 10}, 30)
 
 	got := roomsByName(m)["Locus of Corruption (Tier 3)"]
 	if !got.AboveFloor || got.SaleDelta != 843.6 {
@@ -172,12 +196,11 @@ func TestBuild_roomWithNoWindowPrintsIsGatedAndValuedOnItsNewestPrint(t *testing
 	}
 }
 
-func TestBuild_roomWithNoWindowPrintsBelowTheMultipleReportsNoSale(t *testing.T) {
-	// The fallback applies the same 4x gate to the newest print, not a looser one.
-	m := Build("Allflame", floorOfTen(room("Toxic Grove (Tier 3)", 20, 700)), nil, nil)
+func TestBuild_roomWithNoWindowPrintsBelowThePremiumReportsNoSale(t *testing.T) {
+	m := Build("Allflame", floorOfTen(room("Toxic Grove (Tier 3)", 39.9, 700)), nil, nil, 30)
 
-	if got := roomsByName(m)["Toxic Grove (Tier 3)"]; got.AboveFloor {
-		t.Errorf("a 20 c newest print with no window against a 10 c floor reported aboveFloor = true")
+	if got := roomsByName(m)["Toxic Grove (Tier 3)"]; got.AboveFloor || got.SaleDelta != 0 {
+		t.Errorf("newest 39.9, floor 10, divine 30, no window: aboveFloor %v, saleDelta %v; want false, 0", got.AboveFloor, got.SaleDelta)
 	}
 }
 
@@ -186,7 +209,7 @@ func TestBuild_roomsAreSortedByNameSoThePayloadIsDeterministic(t *testing.T) {
 		room("C (Tier 1)", 10, 700),
 		room("A (Tier 1)", 10, 700),
 		room("B (Tier 1)", 10, 700),
-	}, nil, nil)
+	}, nil, nil, 30)
 
 	got := []string{m.Rooms[0].Name, m.Rooms[1].Name, m.Rooms[2].Name}
 	want := []string{"A (Tier 1)", "B (Tier 1)", "C (Tier 1)"}
@@ -215,7 +238,7 @@ func TestBuild_lowConfidenceIsRelativeToTheLinesOwnCategory(t *testing.T) {
 		item("UniqueJewel", "Tempered Mind", 1, 10),
 		item("UniqueJewel", "Tempered Spirit", 1, 10),
 		item("UniqueJewel", "Transcendent Flesh", 1689, 3),
-	}, nil, nil)
+	}, nil, nil, 30)
 
 	items := itemsByName(m)
 	if !items["Transcendent Flesh"].Price.LowConfidence {
@@ -233,7 +256,7 @@ func TestBuild_lineAtExactlyFortyPercentOfTheMedianIsConfident(t *testing.T) {
 		item("UniqueJewel", "Tempered Mind", 1, 40),
 		item("UniqueJewel", "Tempered Flesh", 8, 100),
 		item("UniqueJewel", "Tempered Spirit", 3, 200),
-	}, nil, nil)
+	}, nil, nil, 30)
 
 	items := itemsByName(m)
 	if items["Tempered Mind"].Price.LowConfidence {
@@ -246,7 +269,7 @@ func TestBuild_lineJustBelowFortyPercentOfTheMedianIsThin(t *testing.T) {
 		item("UniqueJewel", "Tempered Mind", 1, 39),
 		item("UniqueJewel", "Tempered Flesh", 8, 100),
 		item("UniqueJewel", "Tempered Spirit", 3, 200),
-	}, nil, nil)
+	}, nil, nil, 30)
 
 	items := itemsByName(m)
 	if !items["Tempered Mind"].Price.LowConfidence {
@@ -272,7 +295,7 @@ func TestBuild_thinLineIsPricedFromTheWindowMedianNotTheNewestPrint(t *testing.T
 		},
 	}
 
-	got := itemsByName(Build("Allflame", newest, window, nil))["Coward's Legacy"].Price
+	got := itemsByName(Build("Allflame", newest, window, nil, 30))["Coward's Legacy"].Price
 	if got.Chaos != 1600 {
 		t.Errorf("chaos = %v, want the window median 1600 rather than the newest print 1689", got.Chaos)
 	}
@@ -298,7 +321,7 @@ func TestBuild_confidentLineKeepsItsNewestPrintEvenWhenAWindowIsSupplied(t *test
 		"UniqueAccessory|Coward's Chains": {{Chaos: 99}, {Chaos: 99}, {Chaos: 99}},
 	}
 
-	got := itemsByName(Build("Allflame", newest, window, nil))["Coward's Chains"].Price
+	got := itemsByName(Build("Allflame", newest, window, nil, 30))["Coward's Chains"].Price
 	if got.WindowPriced {
 		t.Errorf("a confident line reported windowPriced = true")
 	}
@@ -315,7 +338,7 @@ func TestBuild_thinLineWithNoWindowRowsKeepsItsNewestPrint(t *testing.T) {
 		item("UniqueAccessory", "Sacrificial Heart", 1, 107),
 	}
 
-	got := itemsByName(Build("Allflame", newest, nil, nil))["Coward's Legacy"].Price
+	got := itemsByName(Build("Allflame", newest, nil, nil, 30))["Coward's Legacy"].Price
 	if got.Chaos != 1689 {
 		t.Errorf("chaos = %v, want the newest print 1689 when the window read returned nothing", got.Chaos)
 	}
@@ -328,7 +351,7 @@ func TestBuild_thinLineWithNoWindowRowsKeepsItsNewestPrint(t *testing.T) {
 }
 
 func TestBuild_itemAbsentFromTheSnapshotIsUnpricedNotZero(t *testing.T) {
-	m := Build("Allflame", []Line{item("UniqueAccessory", "Coward's Chains", 1, 343)}, nil, nil)
+	m := Build("Allflame", []Line{item("UniqueAccessory", "Coward's Chains", 1, 343)}, nil, nil, 30)
 
 	got := itemsByName(m)["Zerphi's Heart"]
 	if !got.Unpriced {
@@ -351,7 +374,7 @@ func TestBuild_itemWithZeroListingsIsUnpriced(t *testing.T) {
 	m := Build("Allflame", []Line{
 		item("UniqueAccessory", "Fate of the Vaal", 422.3, 0),
 		item("UniqueAccessory", "Coward's Chains", 1, 343),
-	}, nil, nil)
+	}, nil, nil, 30)
 
 	got := itemsByName(m)["Fate of the Vaal"]
 	if !got.Unpriced || got.Price != nil {
@@ -360,7 +383,7 @@ func TestBuild_itemWithZeroListingsIsUnpriced(t *testing.T) {
 }
 
 func TestBuild_servesEveryUpgradeMemberEvenWhenTheFeedIsEmpty(t *testing.T) {
-	m := Build("Allflame", nil, nil, nil)
+	m := Build("Allflame", nil, nil, nil, 30)
 
 	if len(m.Items) != len(ItemNames()) {
 		t.Errorf("items = %d, want all %d served uniques served as unpriced", len(m.Items), len(ItemNames()))
@@ -376,7 +399,7 @@ func TestBuild_categoriesSeenListsOnlyTheCategoriesThatStoredLines(t *testing.T)
 	m := Build("Allflame", []Line{
 		room("A (Tier 1)", 10, 700),
 		item("UniqueAccessory", "Coward's Chains", 1, 343),
-	}, nil, nil)
+	}, nil, nil, 30)
 
 	want := []string{RoomCategory, "UniqueAccessory"}
 	if !reflect.DeepEqual(m.CategoriesSeen, want) {
@@ -391,7 +414,7 @@ func TestBuild_asOfIsTheNewestTimeAcrossEveryCategory(t *testing.T) {
 	m := Build("Allflame", []Line{
 		{Category: RoomCategory, Time: older, Name: "A (Tier 1)", Chaos: 10, Listings: 700},
 		{Category: "UniqueAccessory", Time: newer, Name: "Coward's Chains", Chaos: 1, Listings: 343},
-	}, nil, nil)
+	}, nil, nil, 30)
 
 	if m.AsOf == nil {
 		t.Fatalf("asOf = null on a snapshot with lines")
@@ -401,14 +424,19 @@ func TestBuild_asOfIsTheNewestTimeAcrossEveryCategory(t *testing.T) {
 	}
 }
 
-func TestBuild_carriesTheLeagueAndTheFloorRule(t *testing.T) {
-	m := Build("Allflame", []Line{room("A (Tier 1)", 10, 700)}, nil, nil)
+func TestBuild_KeepHappy_carriesTheLeagueAndTheFloorRule(t *testing.T) {
+	m := Build("Allflame", []Line{room("A (Tier 1)", 10, 700)}, nil, nil, 30)
 
 	if m.League != "Allflame" {
 		t.Errorf("league = %q, want Allflame", m.League)
 	}
 	if m.FloorRule != FloorRule {
 		t.Errorf("floorRule = %q, want %q so the client can show the rule it is reading", m.FloorRule, FloorRule)
+	}
+	for _, clause := range []string{`(?i)1(?:\.0)? divine`, `(?i)24.?h.*median`, `(?i)newest print`, `(?i)(?:no 24.?h prints|cold start)`, `(?i)(?:closed|no sales|no room.*above).*without.*divine.*rate`} {
+		if !regexp.MustCompile(clause).MatchString(m.FloorRule) {
+			t.Errorf("floorRule %q does not express %q", m.FloorRule, clause)
+		}
 	}
 }
 
@@ -474,7 +502,7 @@ func TestPickLines_takesTheDeepestLineWhenANameIsServedTwice(t *testing.T) {
 		item("UniqueAccessory", "Sacrificial Heart", 5, 306),
 	}
 
-	got := itemsByName(Build("Allflame", newest, nil, nil))["Zerphi's Heart"]
+	got := itemsByName(Build("Allflame", newest, nil, nil, 30))["Zerphi's Heart"]
 	if got.Price == nil || got.Price.Listings != 29 || got.Price.Chaos != 1273 {
 		t.Errorf("Zerphi's Heart = %+v, want the deepest line (29 listings, 1273 chaos)", got.Price)
 	}
@@ -492,7 +520,7 @@ func TestPickLines_equalListingsInOneCategoryResolveOnTheLowerNinjaID(t *testing
 		item("UniqueAccessory", "Sacrificial Heart", 5, 306),
 	}
 
-	got := itemsByName(Build("Allflame", newest, nil, nil))["Zerphi's Heart"]
+	got := itemsByName(Build("Allflame", newest, nil, nil, 30))["Zerphi's Heart"]
 	if got.Price == nil || got.Price.Chaos != 100 {
 		t.Errorf("Zerphi's Heart = %+v, want the ninja_id 7001 line's 100 chaos", got.Price)
 	}
@@ -507,7 +535,7 @@ func TestBuild_zeroMedianCategoryFlagsOnlyZeroListingRooms(t *testing.T) {
 		room("C (Tier 1)", 10, 0),
 		room("D (Tier 1)", 10, 1),
 		room("E (Tier 1)", 10, 5),
-	}, nil, nil)
+	}, nil, nil, 30)
 
 	rooms := roomsByName(m)
 	for _, tc := range []struct {
@@ -550,7 +578,7 @@ func TestMedianOf_isZeroForNoLines(t *testing.T) {
 func TestBuild_noRoomsMeansNoFloorAndNoSales(t *testing.T) {
 	// A zero floor must not make every item-only snapshot report every room-less
 	// payload as above floor; there are no rooms to report on at all.
-	m := Build("Allflame", []Line{item("UniqueAccessory", "Coward's Chains", 1, 343)}, nil, nil)
+	m := Build("Allflame", []Line{item("UniqueAccessory", "Coward's Chains", 1, 343)}, nil, nil, 30)
 
 	if m.Floor != 0 {
 		t.Errorf("floor = %v, want 0 with no room lines", m.Floor)
@@ -566,7 +594,7 @@ func TestBuild_aStoredVialLineIsNotServed(t *testing.T) {
 	m := Build("Allflame", []Line{
 		item("Vial", "Vial of Fate", 1, 343),
 		item("UniqueAccessory", "Coward's Chains", 5, 200),
-	}, nil, nil)
+	}, nil, nil, 30)
 
 	items := itemsByName(m)
 	if _, served := items["Vial of Fate"]; served {

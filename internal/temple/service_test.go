@@ -3,17 +3,101 @@ package temple
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"profitofexile/internal/exchange"
 	"profitofexile/internal/league"
 )
 
 var testScope = league.Historical("Allflame")
+
+func testDivineReader(t *testing.T, chaos float64) *exchange.DivineRateReader {
+	t.Helper()
+	reader := exchange.NewDivineRateReader(nil, func(context.Context) (float64, time.Time, error) {
+		return chaos, testTime, nil
+	})
+	if err := reader.RefreshFallback(context.Background()); err != nil {
+		t.Fatalf("RefreshFallback: %v", err)
+	}
+	return reader
+}
+
+func TestServiceRecompute_KeepHappy_usesTheCurrentDivineRateForCachedSales(t *testing.T) {
+	rate := 173.5
+	reader := exchange.NewDivineRateReader(nil, func(context.Context) (float64, time.Time, error) {
+		return rate, testTime, nil
+	})
+	name := "Doryani's Institute (Tier 3)"
+	source := &fakeSource{
+		newest:      []Line{room("A (Tier 1)", 125, 700), room("B (Tier 1)", 125, 700), room(name, 125, 700)},
+		roomMedians: map[string]float64{roomKey(name): 298.5},
+	}
+	cache := NewCache(testScope)
+	svc := NewService(source, cache, testScope, reader, quietLogger())
+	for _, tc := range []struct {
+		rate  float64
+		above bool
+		delta float64
+	}{{173.5, true, 173.5}, {200, false, 0}} {
+		rate = tc.rate
+		if err := reader.RefreshFallback(context.Background()); err != nil {
+			t.Fatalf("RefreshFallback: %v", err)
+		}
+		if _, err := svc.Recompute(context.Background()); err != nil {
+			t.Fatalf("Recompute: %v", err)
+		}
+		market, warm := cache.Snapshot()
+		got := roomsByName(market)[name]
+		if !warm || got.AboveFloor != tc.above || got.SaleDelta != tc.delta {
+			t.Errorf("current divine %v: cached warm %v, aboveFloor %v, saleDelta %v; want true, %v, %v", tc.rate, warm, got.AboveFloor, got.SaleDelta, tc.above, tc.delta)
+		}
+	}
+}
+
+func TestServiceRecompute_KeepCritical_missingRateClosesCachedSalesWithWarning(t *testing.T) {
+	// An unsupported cached sale silently feeds wrong values to the overlay.
+	for _, reader := range []*exchange.DivineRateReader{nil, exchange.NewDivineRateReader(nil, nil)} {
+		var logs bytes.Buffer
+		cache := NewCache(testScope)
+		source := &fakeSource{newest: floorOfTen(room("Locus of Corruption (Tier 3)", 1000, 700))}
+		svc := NewService(source, cache, testScope, reader, slog.New(slog.NewJSONHandler(&logs, nil)))
+		if _, err := svc.Recompute(context.Background()); err != nil {
+			t.Fatalf("Recompute: %v", err)
+		}
+		market, warm := cache.Snapshot()
+		if !warm {
+			t.Fatal("missing rate left cache cold rather than storing closed sales")
+		}
+		for _, got := range market.Rooms {
+			if got.AboveFloor || got.SaleDelta != 0 {
+				t.Errorf("missing divine rate: cached %s aboveFloor %v, saleDelta %v; want false, 0", got.Name, got.AboveFloor, got.SaleDelta)
+			}
+		}
+		warned := false
+		decoder := json.NewDecoder(&logs)
+		for decoder.More() {
+			var entry map[string]any
+			if err := decoder.Decode(&entry); err != nil {
+				t.Fatalf("decode log: %v", err)
+			}
+			message, _ := entry["msg"].(string)
+			message = strings.ToLower(message)
+			if entry["level"] == "WARN" && strings.Contains(message, "divine") && strings.Contains(message, "rate") {
+				warned = true
+			}
+		}
+		if !warned {
+			t.Error("missing divine rate did not emit a Warn naming the divine rate")
+		}
+	}
+}
 
 func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -75,7 +159,7 @@ func TestServiceRecompute_storesTheBuiltMarketInTheCache(t *testing.T) {
 		room("Locus of Corruption (Tier 3)", 853.6, 2489),
 	}}
 	cache := NewCache(testScope)
-	svc := NewService(source, cache, testScope, quietLogger())
+	svc := NewService(source, cache, testScope, testDivineReader(t, 30), quietLogger())
 
 	if _, err := svc.Recompute(context.Background()); err != nil {
 		t.Fatalf("Recompute: %v", err)
@@ -99,7 +183,7 @@ func TestServiceRecompute_asksForAWindowOnlyForTheThinLines(t *testing.T) {
 		item("UniqueAccessory", "Sacrificial Heart", 1, 10),
 		item("UniqueAccessory", "Story of the Vaal", 9, 100),
 	}}
-	svc := NewService(source, NewCache(testScope), testScope, quietLogger())
+	svc := NewService(source, NewCache(testScope), testScope, testDivineReader(t, 30), quietLogger())
 
 	if _, err := svc.Recompute(context.Background()); err != nil {
 		t.Fatalf("Recompute: %v", err)
@@ -120,7 +204,7 @@ func TestServiceRecompute_failedNewestReadLeavesTheCacheCold(t *testing.T) {
 	// fallback until the next tick.
 	source := &fakeSource{newestErr: errors.New("database is down")}
 	cache := NewCache(testScope)
-	svc := NewService(source, cache, testScope, quietLogger())
+	svc := NewService(source, cache, testScope, testDivineReader(t, 30), quietLogger())
 
 	if _, err := svc.Recompute(context.Background()); err == nil {
 		t.Fatalf("Recompute returned no error on a failed read")
@@ -136,7 +220,7 @@ func TestServiceRecompute_failedWindowReadLeavesTheCacheCold(t *testing.T) {
 		windowErr: errors.New("statement timeout"),
 	}
 	cache := NewCache(testScope)
-	svc := NewService(source, cache, testScope, quietLogger())
+	svc := NewService(source, cache, testScope, testDivineReader(t, 30), quietLogger())
 
 	if _, err := svc.Recompute(context.Background()); err == nil {
 		t.Fatalf("Recompute returned no error when the window read failed")
@@ -158,7 +242,7 @@ func TestServiceRecompute_gatesRoomsOnTheRoomMediansItRead(t *testing.T) {
 		roomMedians: map[string]float64{RoomCategory + "|Crucible of Flame (Tier 3)": 45},
 	}
 	cache := NewCache(testScope)
-	svc := NewService(source, cache, testScope, quietLogger())
+	svc := NewService(source, cache, testScope, testDivineReader(t, 30), quietLogger())
 
 	if _, err := svc.Recompute(context.Background()); err != nil {
 		t.Fatalf("Recompute: %v", err)
@@ -179,7 +263,7 @@ func TestServiceRecompute_failedRoomMedianReadLeavesTheCacheCold(t *testing.T) {
 		roomMediansErr: errors.New("statement timeout"),
 	}
 	cache := NewCache(testScope)
-	svc := NewService(source, cache, testScope, quietLogger())
+	svc := NewService(source, cache, testScope, testDivineReader(t, 30), quietLogger())
 
 	if _, err := svc.Recompute(context.Background()); err == nil {
 		t.Fatalf("Recompute returned no error when the room-median read failed")
@@ -194,7 +278,7 @@ func TestServiceRecompute_storesAnEmptyMarketSoTheCacheStopsReadingCold(t *testi
 	// feeds have stored nothing still gets an answer, or every request takes the
 	// cold path forever.
 	cache := NewCache(testScope)
-	svc := NewService(&fakeSource{}, cache, testScope, quietLogger())
+	svc := NewService(&fakeSource{}, cache, testScope, testDivineReader(t, 30), quietLogger())
 
 	if _, err := svc.Recompute(context.Background()); err != nil {
 		t.Fatalf("Recompute: %v", err)
@@ -226,7 +310,7 @@ func TestServiceTrigger_coalescesABurstIntoOneRerun(t *testing.T) {
 			<-release
 		})
 	}
-	svc := NewService(source, NewCache(testScope), testScope, quietLogger())
+	svc := NewService(source, NewCache(testScope), testScope, testDivineReader(t, 30), quietLogger())
 
 	done := make(chan struct{})
 	go func() {
@@ -256,7 +340,7 @@ func TestServiceTrigger_coalescesABurstIntoOneRerun(t *testing.T) {
 
 func TestServiceTrigger_recomputesOnceWhenNothingIsInFlight(t *testing.T) {
 	source := &fakeSource{newest: []Line{item("UniqueAccessory", "Coward's Chains", 1, 343)}}
-	svc := NewService(source, NewCache(testScope), testScope, quietLogger())
+	svc := NewService(source, NewCache(testScope), testScope, testDivineReader(t, 30), quietLogger())
 
 	svc.Trigger(context.Background())
 	svc.Trigger(context.Background())
@@ -271,7 +355,7 @@ func TestServiceHandleEvent_recomputesRegardlessOfWhatThePayloadReports(t *testi
 	// populated, so a content check would skip exactly the recompute a catch-up
 	// needs.
 	source := &fakeSource{newest: []Line{item("UniqueAccessory", "Coward's Chains", 1, 343)}}
-	svc := NewService(source, NewCache(testScope), testScope, quietLogger())
+	svc := NewService(source, NewCache(testScope), testScope, testDivineReader(t, 30), quietLogger())
 
 	svc.HandleEvent(context.Background(), []byte(`{"endpoint":"ninja-vial","inserted":0}`))
 
@@ -295,7 +379,7 @@ func TestServiceRecompute_reportsAnUntieredRoomSetOnceUntilItChanges(t *testing.
 		room("Apex of Atzoatl", 10, 700),
 		room("A (Tier 1)", 10, 700),
 	}}
-	svc := NewService(source, NewCache(testScope), testScope, slog.New(slog.NewTextHandler(&log, nil)))
+	svc := NewService(source, NewCache(testScope), testScope, testDivineReader(t, 30), slog.New(slog.NewTextHandler(&log, nil)))
 
 	for i := 0; i < 2; i++ {
 		if _, err := svc.Recompute(context.Background()); err != nil {
@@ -348,7 +432,7 @@ func TestCacheSnapshot_returnsACopyTheCallerCannotWriteThrough(t *testing.T) {
 	cache.Set(Build("Allflame", []Line{
 		room("A (Tier 1)", 10, 700),
 		item("UniqueAccessory", "Coward's Chains", 1, 343),
-	}, nil, nil))
+	}, nil, nil, 30))
 
 	first, _ := cache.Snapshot()
 	first.Rooms[0].Chaos = 99999

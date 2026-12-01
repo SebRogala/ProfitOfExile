@@ -171,7 +171,7 @@ func main() {
 	// separate Mercure topics — and its own cache type rather than a field on
 	// labCache because a different event fills it.
 	templeCache := temple.NewCache(scope)
-	templeService := temple.NewService(temple.NewRepository(pool), templeCache, scope, slog.Default())
+	templeService := temple.NewService(temple.NewRepository(pool), templeCache, scope, divineRate, slog.Default())
 
 	exchangeCfg := loadExchangeConfig()
 

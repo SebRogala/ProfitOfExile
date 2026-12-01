@@ -196,7 +196,7 @@ func EmptyMarket(leagueID string) Market {
 //
 // It is pure: no clock, no query, no logging. The untiered room lines the caller
 // may want to report are visible in the result as Tier == 0.
-func Build(leagueID string, newest []Line, window map[string][]WindowPrice, roomMedians map[string]float64) Market {
+func Build(leagueID string, newest []Line, window map[string][]WindowPrice, roomMedians map[string]float64, divineChaos float64) Market {
 	market := EmptyMarket(leagueID)
 
 	byCategory := groupByCategory(newest)

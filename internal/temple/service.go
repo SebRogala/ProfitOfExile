@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"profitofexile/internal/coalesce"
+	"profitofexile/internal/exchange"
 	"profitofexile/internal/league"
 )
 
@@ -139,10 +140,11 @@ type Source interface {
 
 // Service recomputes the temple market and keeps the cache filled.
 type Service struct {
-	source Source
-	cache  *Cache
-	scope  league.Scope
-	logger *slog.Logger
+	source     Source
+	cache      *Cache
+	scope      league.Scope
+	logger     *slog.Logger
+	divineRate *exchange.DivineRateReader
 
 	recompute coalesce.Coalescer
 
@@ -155,11 +157,11 @@ type Service struct {
 
 // NewService wires a recompute over source into cache for scope. A nil logger
 // falls back to the default.
-func NewService(source Source, cache *Cache, scope league.Scope, logger *slog.Logger) *Service {
+func NewService(source Source, cache *Cache, scope league.Scope, divineRate *exchange.DivineRateReader, logger *slog.Logger) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Service{source: source, cache: cache, scope: scope, logger: logger}
+	return &Service{source: source, cache: cache, scope: scope, divineRate: divineRate, logger: logger}
 }
 
 // Recompute reads the newest snapshot of each category, window-prices the thin
@@ -191,7 +193,7 @@ func (s *Service) Recompute(ctx context.Context) (Market, error) {
 		return Market{}, fmt.Errorf("temple service: recompute: %w", err)
 	}
 
-	market := Build(s.scope.ID(), newest, window, roomMedians)
+	market := Build(s.scope.ID(), newest, window, roomMedians, 0)
 	s.logUntieredRooms(market.Rooms)
 	s.cache.Set(market)
 
