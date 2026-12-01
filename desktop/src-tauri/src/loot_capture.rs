@@ -1610,6 +1610,15 @@ mod owner_tests {
         assert!(owner.pending.as_ref().unwrap().error.is_some());
     }
     #[test]
+    fn zone_reentered_before_open_does_not_accept_the_capture() {
+        let s = LootSettings::default();
+        let (mut owner, id) = reading(&s);
+        enter(&mut owner, HIDEOUT);
+        enter(&mut owner, BOSS_ZONE);
+        read(&mut owner, id, VALID_READ, &s);
+        assert_eq!(owner.ready(id, None, 1, &s, 0), None);
+    }
+    #[test]
     fn zone_left_by_an_earlier_capture_does_not_accept_the_next_one() {
         let s = LootSettings::default();
         let (mut owner, _) = reading(&s);
