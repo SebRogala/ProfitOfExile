@@ -26,7 +26,7 @@ The module's work flag is `boss_loot`; its widget window is `loot`.
 | Latest run loaded | Same profile, league and nonempty seed selects the latest run as merge target; otherwise the next run number is offered. | `139a67ba`, `688f82d0` |
 | User edits | Typed actions change native picks, quantity, force-new or discard; valid interaction restarts the native deadline. | `139a67ba`, `93b428e2` |
 | Save now or deadline | Rust validates effective items, enters Saving and posts new/forceNew/merge; queued work remains bound to its capture id. | `139a67ba`, `5e35b2a3` |
-| Zone left | An area line whose area or seed differs from an open, valid capture's attribution runs the Save now path (`boss_loot_submit`) for it, whatever the auto-save timer; reading, loading, saving, paused or finished captures are left as they are (desktop, 2026-11-29). | `POE-528` |
+| Zone left | An area line whose area or seed differs from an open, valid capture's attribution runs the Save now path (`boss_loot_submit`) for it, whatever the auto-save timer. For a reading or loading capture the leave is remembered by capture id and that path runs when it opens without an error; an open error, read or load failure, discard or a newer capture drops it, and an area line back into its zone forgets it. Saving, paused or finished captures are left as they are (desktop, 2026-11-29; deferred accept 2026-12-01). | `POE-528`, `POE-534` |
 | Save response | Success uses the stored run and closes after two seconds; unreachable shows that the run was not recorded; other failures are rejected. | `139a67ba` |
 | Merge conflict | Re-read the latest run; a changed target pauses auto-save and offers save-as-new or discard. | `83e1e14f` |
 

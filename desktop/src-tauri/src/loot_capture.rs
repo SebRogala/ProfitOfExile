@@ -279,6 +279,10 @@ pub struct LootOwner {
     sequence: u64,
     poll_generation: u64,
     work_cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    /// The id of a reading or loading capture whose zone the player has left;
+    /// `ready` accepts that capture once it opens without an error. Ids are never
+    /// reused, so a leave left here by a discarded or failed capture is inert.
+    zone_left: Option<u64>,
     pub area: Option<Attribution>,
     pub pending: Option<PendingCapture>,
     pub frame: Option<Frame>,
@@ -381,7 +385,9 @@ impl LootOwner {
     }
     /// Records the new area and returns the capture to accept because the
     /// player left its zone: one in the state Save now is offered for (open,
-    /// no error), whose area or seed differs from `area`.
+    /// no error), whose area or seed differs from `area`. A reading or loading
+    /// capture's leave is remembered for `ready` instead, and forgotten when the
+    /// player re-enters its zone.
     pub fn observe_area(&mut self, area: &crate::client_log::AreaChange<'_>) -> Option<u64> {
         let entered = Attribution {
             area: area.area.into(),
@@ -389,12 +395,15 @@ impl LootOwner {
             seed: area.seed.map(|s| s.to_string()),
             profile: crate::loot_profiles::profile_for_area(Some(area)).map(ProfileRef::from),
         };
-        let left = self
-            .pending
-            .as_ref()
-            .filter(|p| p.phase == Phase::Open && p.error.is_none())
-            .filter(|p| p.attribution.area != entered.area || p.attribution.seed != entered.seed)
-            .map(|p| p.id);
+        let mut left = None;
+        if let Some(p) = &self.pending {
+            let away = p.attribution.area != entered.area || p.attribution.seed != entered.seed;
+            match p.phase {
+                Phase::Open if away && p.error.is_none() => left = Some(p.id),
+                Phase::Reading | Phase::Loading => self.zone_left = away.then_some(p.id),
+                _ => {}
+            }
+        }
         self.area = Some(entered);
         left
     }
@@ -500,6 +509,8 @@ impl LootOwner {
         self.frame = None;
         Some(log)
     }
+    /// Opens the capture `id` with its merge target and returns `id` when the
+    /// player already left its zone and it opened without an error.
     pub fn ready(
         &mut self,
         id: u64,
@@ -507,11 +518,11 @@ impl LootOwner {
         next: u64,
         settings: &LootSettings,
         now: u64,
-    ) {
+    ) -> Option<u64> {
         let Some(p) = self.pending.as_mut().filter(|p| {
             p.id == id && matches!(p.phase, Phase::Loading | Phase::Open | Phase::Saving)
         }) else {
-            return;
+            return None;
         };
         p.target = latest.filter(|r| {
             r.profile == ProfileRef::from(&p.profile)
@@ -523,6 +534,8 @@ impl LootOwner {
         p.next_run = next;
         p.phase = Phase::Open;
         p.restart(settings, now);
+        let accept = p.error.is_none();
+        self.zone_left.take().filter(|left| *left == id && accept)
     }
     fn editable(&mut self, id: u64) -> Result<&mut PendingCapture, String> {
         self.pending
@@ -931,6 +944,15 @@ pub fn boss_loot_action(
     }
     crate::ssot::emit_ssot(&app);
     Ok(())
+}
+/// Runs the Save now path for capture `id` because the player left its zone.
+pub fn accept_on_zone_leave(app: &tauri::AppHandle, id: u64) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = boss_loot_submit(app.clone(), id).await {
+            crate::app_log(&app, format!("loot: accept on leaving the zone: {error}"));
+        }
+    });
 }
 #[tauri::command]
 pub async fn boss_loot_submit(app: tauri::AppHandle, id: u64) -> Result<(), String> {
@@ -1353,7 +1375,7 @@ mod platform {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .clone();
-                    {
+                    let accept = {
                         let mut owner = state.loot.boss.lock().unwrap_or_else(|e| e.into_inner());
                         if work_cancelled(&cancel) {
                             return;
@@ -1371,10 +1393,14 @@ mod platform {
                                     p.phase = Phase::Unreachable;
                                     p.error = Some(format!("{error:?}"));
                                 }
+                                None
                             }
                         }
-                    }
+                    };
                     crate::ssot::emit_ssot(&app);
+                    if let Some(id) = accept {
+                        accept_on_zone_leave(&app, id);
+                    }
                 });
             }
             Err(error) => {
@@ -1543,6 +1569,55 @@ mod owner_tests {
             owner.pending.as_mut().unwrap().phase = phase;
             assert_eq!(leave(&mut owner, HIDEOUT), None, "{phase:?}");
         }
+    }
+    const BOSS_ZONE: &str = r#"Generating level 83 area "BetrayalMastermindFight" with seed 42"#;
+    const HIDEOUT: &str = r#"Generating level 1 area "HideoutLuxurious" with seed 1"#;
+    const VALID_READ: &[&str] = &["Serpentine Staff", "Allflame Ember of Kulemak"];
+    fn enter(owner: &mut LootOwner, line: &str) -> Option<u64> {
+        owner.observe_area(&crate::client_log::parse_area_change(line).unwrap())
+    }
+    fn reading(settings: &LootSettings) -> (LootOwner, u64) {
+        let mut owner = LootOwner::default();
+        enter(&mut owner, BOSS_ZONE);
+        let id = owner.begin("test".into(), [0, 0, 900, 750], settings, 0).unwrap();
+        (owner, id)
+    }
+    fn read(owner: &mut LootOwner, id: u64, lines: &[&str], settings: &LootSettings) {
+        owner.finish_ocr(id, lines.iter().map(|line| (*line).into()).collect(), settings, 0);
+    }
+    #[test]
+    fn zone_left_before_open_accepts_the_capture_when_it_opens() {
+        let s = LootSettings::default();
+        for leave_while_loading in [false, true] {
+            let (mut owner, id) = reading(&s);
+            if leave_while_loading {
+                read(&mut owner, id, VALID_READ, &s);
+            }
+            assert_eq!(enter(&mut owner, HIDEOUT), None);
+            if !leave_while_loading {
+                read(&mut owner, id, VALID_READ, &s);
+            }
+            assert_eq!(owner.ready(id, None, 1, &s, 0), Some(id), "loading: {leave_while_loading}");
+        }
+    }
+    #[test]
+    fn zone_left_before_open_does_not_accept_a_capture_that_opens_with_an_error() {
+        let s = LootSettings::default();
+        let (mut owner, id) = reading(&s);
+        enter(&mut owner, HIDEOUT);
+        read(&mut owner, id, &["Allflame Ember of Kulemak"], &s);
+        assert_eq!(owner.ready(id, None, 1, &s, 0), None);
+        assert!(owner.pending.as_ref().unwrap().error.is_some());
+    }
+    #[test]
+    fn zone_left_by_an_earlier_capture_does_not_accept_the_next_one() {
+        let s = LootSettings::default();
+        let (mut owner, _) = reading(&s);
+        enter(&mut owner, HIDEOUT);
+        enter(&mut owner, r#"Generating level 83 area "BetrayalMastermindFight" with seed 43"#);
+        let next = owner.begin("test".into(), [0, 0, 900, 750], &s, 1).unwrap();
+        read(&mut owner, next, VALID_READ, &s);
+        assert_eq!(owner.ready(next, None, 1, &s, 1), None);
     }
     fn pending(settings: &LootSettings) -> (Mutex<LootOwner>, u64) {
         pending_with_ocr(settings, &["Serpentine Staff", "Allflame Ember of Kulemak"])

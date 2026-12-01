@@ -1244,12 +1244,7 @@ fn spawn_log_watcher(app: AppHandle) {
                         let state = app.state::<AppState>();
                         let left = state.loot.boss.lock().unwrap_or_else(|e| e.into_inner()).observe_area(&change);
                         if let Some(id) = left {
-                            let app = app.clone();
-                            tauri::async_runtime::spawn(async move {
-                                if let Err(error) = loot_capture::boss_loot_submit(app.clone(), id).await {
-                                    app_log(&app, format!("loot: accept on leaving the zone: {error}"));
-                                }
-                            });
+                            loot_capture::accept_on_zone_leave(&app, id);
                         }
                         lab::on_area_change(&app, &change);
                         read_prompt::area_changed(&app);
