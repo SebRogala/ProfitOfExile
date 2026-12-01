@@ -945,12 +945,19 @@ pub fn boss_loot_action(
     crate::ssot::emit_ssot(&app);
     Ok(())
 }
+const MODULE_OFF: &str = "Module is off";
+const STALE_CAPTURE: &str = "Stale capture";
 /// Runs the Save now path for capture `id` because the player left its zone.
+/// A stop or discard can land before the spawned submit, so a module turned
+/// off or a capture already gone is expected, not logged.
 pub fn accept_on_zone_leave(app: &tauri::AppHandle, id: u64) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = boss_loot_submit(app.clone(), id).await {
-            crate::app_log(&app, format!("loot: accept on leaving the zone: {error}"));
+        match boss_loot_submit(app.clone(), id).await {
+            Err(error) if error != MODULE_OFF && error != STALE_CAPTURE => {
+                crate::app_log(&app, format!("loot: accept on leaving the zone: {error}"));
+            }
+            _ => {}
         }
     });
 }
@@ -964,12 +971,12 @@ pub async fn boss_loot_submit(app: tauri::AppHandle, id: u64) -> Result<(), Stri
         .get(MODULE_ID)
         != Some(&true)
     {
-        return Err("Module is off".into());
+        return Err(MODULE_OFF.into());
     }
     let cancel = {
         let owner = state.loot.boss.lock().unwrap_or_else(|e| e.into_inner());
         if !owner.pending.as_ref().is_some_and(|p| p.id == id) {
-            return Err("Stale capture".into());
+            return Err(STALE_CAPTURE.into());
         }
         owner
             .work_cancel
