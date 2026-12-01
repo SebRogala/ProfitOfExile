@@ -309,6 +309,13 @@ func (r *recomputeRuntime) seedCaches() {
 			slog.Warn("price book seed failed", "error", err)
 		}
 	}
+	if r.temple != nil {
+		// The temple sale gate reads the divine rate loaded above; a boot temple
+		// recompute that ran before it arrived serves every room closed until
+		// the next item tick. r.ctx, not qCtx: the 5 s seed budget is not the
+		// recompute's.
+		r.temple.Trigger(r.ctx)
+	}
 }
 
 // newPriceBook builds the scope's gem price book over the stored trade lookups
