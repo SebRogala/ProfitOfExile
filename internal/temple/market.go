@@ -38,7 +38,7 @@ const WindowHours = 24
 // FloorRule is served with the payload so a client can show the rule it is
 // reading rather than hard-coding a copy of it. It states the rule buildRooms
 // applies: the floor, the gate, and the cold-start fallback.
-const FloorRule = "floor = median of the newest room lines; above floor when the room's trailing 24h median chaos >= 4x floor (newest print when no 24h prints)"
+const FloorRule = "floor = median of the newest room lines; above floor when the room's trailing 24h median chaos is at least 1 divine above the floor (newest print when no 24h prints); sales closed without a divine rate"
 
 // lowConfidenceDepth is the fraction of its market's median listing count below
 // which a line is flagged thin. It is POE-131's gem rule applied unchanged —
@@ -47,19 +47,15 @@ const FloorRule = "floor = median of the newest room lines; above floor when the
 // the same kind of feed.
 const lowConfidenceDepth = 0.4
 
-// aboveFloorMultiple is how far above the floor a room-tier's trailing-WindowHours
-// median price must sit before the room is read as carrying a sellable outcome.
-// Four times the floor, inclusive.
+// aboveFloorDivinePremium is the divine premium over the floor required for a
+// room-tier's trailing-WindowHours median to carry a sellable outcome.
 //
-// The multiple and the median work together. On the Allflame feed (257
-// snapshots) single cheap prints at twice the ~10 c floor — Toxic Grove,
-// Conduit, Sanctum of Immortality, Hall of Locks tier 2 — passed the previous
-// rule (newest print >= 2x) and were noise by the owner's domain read. A 24-hour
-// median at 4x gave 2 false positives and 3 flaps over those snapshots, against
-// 16 and 15 for a bare 4x on the newest print. Locus of Corruption and Doryani's
-// Institute sit far above it; Crucible of Flame (~35-50 c) passes whenever it
-// holds that price over a day.
-const aboveFloorMultiple = 4.0
+// On Allflame, single cheap prints at twice the ~10 c floor passed the old
+// newest-print rule and were noise by the owner's domain read. Supplied replay
+// evidence for POE-536 over 966 Allflame and 841 Covens snapshots found no
+// passing Toxic Grove, Conduit, Sanctum of Immortality, or Hall of Locks tier 2
+// under the 1-divine premium rule with the trailing median.
+const aboveFloorDivinePremium = 1.0
 
 // tierSuffix matches poe.ninja's room-tier naming, e.g. "Locus of Corruption
 // (Tier 3)". The 11 lines with no such suffix are real rooms — Apex of Atzoatl
@@ -192,7 +188,8 @@ func EmptyMarket(leagueID string) Market {
 // thin lines need an entry, and a line with no entry — or an empty one — keeps
 // its newest print. roomMedians holds, per room line (same key, as Repository
 // .RoomWindowMedians returns it), its median chaos over the trailing
-// WindowHours; a room with no entry is gated on its newest print.
+// WindowHours; a room with no entry is gated on its newest print. divineChaos
+// is the app-wide rate sampled by the caller; a nonpositive rate closes sales.
 //
 // It is pure: no clock, no query, no logging. The untiered room lines the caller
 // may want to report are visible in the result as Tier == 0.
@@ -220,14 +217,14 @@ func Build(leagueID string, newest []Line, window map[string][]WindowPrice, room
 	// Rooms are GATED and VALUED on their trailing-WindowHours median, not on the
 	// newest print: a single cheap print at a few times the floor is feed noise,
 	// and reading the newest print let those prints count as sales (see
-	// aboveFloorMultiple). The floor itself stays the median of the newest
+	// aboveFloorDivinePremium). The floor itself stays the median of the newest
 	// snapshot's room lines, and each room's Chaos stays its newest print. Rooms
 	// are not flagged WindowPriced: that flag belongs to the item half's
 	// thin-line pricing, which a room's gate is not. Their thinness is still
 	// reported as a flag.
 	rooms := byCategory[RoomCategory]
 	market.Floor = medianOf(rooms, func(l Line) float64 { return l.Chaos })
-	market.Rooms = buildRooms(rooms, market.Floor, thin, roomMedians)
+	market.Rooms = buildRooms(rooms, market.Floor, thin, roomMedians, divineChaos)
 	market.Items = buildItems(pickLines(byCategory), thin, window)
 
 	return market
@@ -344,7 +341,7 @@ func betterLine(candidate, current Line) bool {
 	return candidate.NinjaID < current.NinjaID
 }
 
-func buildRooms(lines []Line, floor float64, thin map[string]bool, medians map[string]float64) []Room {
+func buildRooms(lines []Line, floor float64, thin map[string]bool, medians map[string]float64, divineChaos float64) []Room {
 	rooms := make([]Room, 0, len(lines))
 	for _, line := range lines {
 		name, tier := parseRoomName(line.Name)
@@ -360,12 +357,12 @@ func buildRooms(lines []Line, floor float64, thin map[string]bool, medians map[s
 		// The gate and the value read the same number: the trailing median, or
 		// the newest print when the window holds no prints for this line (cold
 		// start, or a collector outage longer than WindowHours). Inclusive at
-		// exactly the multiple, so the boundary belongs to the sellable side.
+		// exactly the divine premium, so the boundary is sellable.
 		price := line.Chaos
 		if median, ok := medians[lineKey(line)]; ok {
 			price = median
 		}
-		if floor > 0 && price >= aboveFloorMultiple*floor {
+		if floor > 0 && divineChaos > 0 && price-floor >= aboveFloorDivinePremium*divineChaos {
 			room.AboveFloor = true
 			room.SaleDelta = price - floor
 		}

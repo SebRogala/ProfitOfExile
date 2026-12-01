@@ -744,3 +744,27 @@ for direct architect choices only, and decides section C of
 [the feedback investigation](../history/2026-10-23-temple-advisor-feedback.md).
 The simulated future-turn policy in `Sim::rollout` is unchanged; this amendment
 does not claim that clearing a tie-break changes a kill separated on EV.
+
+
+### Amendment — one-divine sale premium, 2026-12-01
+
+Accepted and implemented (POE-536). This supersedes only the 2026-10-20
+above-floor gate; that amendment remains historical. A room-tier is sellable
+when its gate price minus the positive floor is at least **1 divine** in chaos,
+inclusive. The gate price remains the trailing-24h median, with the newest print
+used when no 24h prints exist. The floor remains the median of the newest room
+lines, `chaos` remains the newest print, and `saleDelta` remains gate price minus
+floor for eligible rooms, zero otherwise.
+
+`temple.Service.Recompute` samples the app-wide `exchange.DivineRateReader`
+once per recompute and passes its current chaos rate into pure `temple.Build`.
+When that rate is unavailable (`Chaos <= 0`), every room has `aboveFloor = false`
+and `saleDelta = 0`; Recompute logs a warning naming the missing divine rate.
+The served `floorRule` states the premium, median, cold-start and no-rate rules.
+
+The old 4× gate closed every sale at a 125c floor. With a divine rate of 173.5c,
+Doryani's Institute tier 3 at a 330c median now yields a 205c sale delta.
+Supplied replay evidence over 966 Allflame and 841 Covens snapshots found no
+passing Toxic Grove, Conduit, Sanctum of Immortality, or Hall of Locks tier 2
+under the 1-divine rule. This records supplied evidence, not a replay performed
+by the implementation seat. Desktop valuation and fallback rules are unchanged.

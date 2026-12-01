@@ -193,7 +193,11 @@ func (s *Service) Recompute(ctx context.Context) (Market, error) {
 		return Market{}, fmt.Errorf("temple service: recompute: %w", err)
 	}
 
-	market := Build(s.scope.ID(), newest, window, roomMedians, 0)
+	divineChaos := s.divineRate.Current().Chaos
+	if divineChaos <= 0 {
+		s.logger.Warn("temple: missing divine rate; sales closed", "league", s.scope.ID())
+	}
+	market := Build(s.scope.ID(), newest, window, roomMedians, divineChaos)
 	s.logUntieredRooms(market.Rooms)
 	s.cache.Set(market)
 
