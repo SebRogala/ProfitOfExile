@@ -15,6 +15,7 @@ import (
 	"profitofexile/internal/mercure"
 	"profitofexile/internal/price/resolve"
 	"profitofexile/internal/server"
+	"profitofexile/internal/temple"
 )
 
 type fakeRuntimeAnalyzer struct {
@@ -1037,5 +1038,74 @@ func TestKeepCritical_RecomputeRuntimeSubscribesToEveryCollectorPublishedTopic(t
 	}
 	if !subscribed[mercure.TradeTickTopic] {
 		t.Errorf("runtime does not subscribe to %q", mercure.TradeTickTopic)
+	}
+}
+
+// bootTempleSource serves a fixed newest room snapshot with no trailing-window
+// prints, so each room is gated on its newest print.
+type bootTempleSource struct{ newest []temple.Line }
+
+func (s bootTempleSource) NewestLines(context.Context, league.Scope) ([]temple.Line, error) {
+	return s.newest, nil
+}
+
+func (bootTempleSource) WindowPrices(context.Context, league.Scope, []temple.Line) (map[string][]temple.WindowPrice, error) {
+	return nil, nil
+}
+
+func (bootTempleSource) RoomWindowMedians(context.Context, league.Scope) (map[string]float64, error) {
+	return nil, nil
+}
+
+// keep:critical — silent: a boot temple recompute that ran before the divine
+// rate loaded keeps serving every room as unsellable until the next item tick.
+func TestRecomputeRuntime_KeepCritical_seedCachesReopensTempleSalesOnceTheBootDivineRateArrives(t *testing.T) {
+	scope := runtimeScope()
+	at := time.Date(2026, 11, 19, 6, 0, 0, 0, time.UTC)
+	reader := exchange.NewDivineRateReader(nil, func(context.Context) (float64, time.Time, error) {
+		return 173.5, at, nil
+	})
+	const name = "Doryani's Institute (Tier 3)"
+	source := bootTempleSource{newest: []temple.Line{
+		{Category: temple.RoomCategory, Time: at, Name: "A (Tier 1)", Chaos: 125, Listings: 700},
+		{Category: temple.RoomCategory, Time: at, Name: "B (Tier 1)", Chaos: 125, Listings: 700},
+		{Category: temple.RoomCategory, Time: at, Name: name, Chaos: 330, Listings: 700},
+	}}
+	cache := temple.NewCache(scope)
+	service := temple.NewService(source, cache, scope, reader, nil)
+
+	room := func() (temple.Room, bool) {
+		market, warm := cache.Snapshot()
+		for _, r := range market.Rooms {
+			if r.Name == name {
+				return r, warm
+			}
+		}
+		return temple.Room{}, warm
+	}
+
+	// The boot recompute that won the race against the divine-rate load.
+	if _, err := service.Recompute(context.Background()); err != nil {
+		t.Fatalf("boot Recompute: %v", err)
+	}
+	if got, warm := room(); !warm || got.AboveFloor || got.SaleDelta != 0 {
+		t.Fatalf("precondition: before the rate loads %s = warm %v, aboveFloor %v, saleDelta %v; want warm and closed", name, warm, got.AboveFloor, got.SaleDelta)
+	}
+
+	runtime := newRecomputeRuntime(context.Background(), scope)
+	runtime.divineRate = reader
+	runtime.temple = service
+	runtime.seedCaches()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		got, _ := room()
+		if got.AboveFloor && got.SaleDelta == 205 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after seedCaches loaded divine 173.5, %s (price 330, floor 125) = aboveFloor %v, saleDelta %v; want true, 205", name, got.AboveFloor, got.SaleDelta)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
