@@ -73,9 +73,6 @@
 			: [],
 	);
 	let exitText = $derived(getNextExitText(navState));
-	let secretText = $derived(
-		secretTarget ? `Secret passage${currentRoom?.secret_passage ? `: ${currentRoom.secret_passage}` : ''} → room ${secretTarget}` : '',
-	);
 	let roomName = $derived(currentRoom?.name ?? '');
 	let areaCode = $derived(preset?.areaCode ?? currentRoom?.areacode ?? '');
 	let contentNames = $derived(currentRoom ? getRoomContents(navState, currentRoom.id) : []);
@@ -171,11 +168,18 @@
 			{/if}
 		</div>
 		<!-- A way on through the secret passage is named once, by the secret line. -->
-		{#if exitText && mode === 'minimap' && !(secretText && navDirection === 'C')}
+		{#if exitText && mode === 'minimap' && !(secretTarget && navDirection === 'C')}
 			<div class="exit-text">{exitText}</div>
 		{/if}
-		{#if secretText}
-			<div class="exit-text secret">{secretText}</div>
+		{#if secretTarget}
+			{@const targetRoom = navState.roomById.get(secretTarget)}
+			<div class="exit-text secret">
+				<div>Secret passage</div>
+				{#if currentRoom?.secret_passage}
+					<div>{currentRoom.secret_passage}</div>
+				{/if}
+				<div>→ {targetRoom ? `${targetRoom.name} (${secretTarget})` : `room ${secretTarget}`}</div>
+			</div>
 		{/if}
 	{:else if configMode}
 		<p class="placeholder">{label}</p>
@@ -247,7 +251,7 @@
 
 	/* Not uppercased, so poelab's passage name reads verbatim. */
 	.exit-text.secret {
-		font-size: 12px;
+		font-size: 16px;
 		text-transform: none;
 		letter-spacing: normal;
 	}
