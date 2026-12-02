@@ -47,6 +47,18 @@ with ffmpeg at source scale. The controller CONFIRM is an orange plate, not
 the grey KBM one. `lab::panel_probe`'s regression test probes the crop as is
 with Manual-equivalent gem slots (65 px icon squares, 134 px pitch).
 
+## `font-gems-kbm-1920-crop.png`
+
+Current regression fixture for POE-537: the Divine Font KBM gem choice from
+an Operator's 1920×1080 JPEG capture, reported 2026-12-02. Left to right:
+Blight of Atrophy, Hexblast of Contradiction and Hexblast of Havoc, all
+Transfigured. Source rectangle: x 282, y 138, w 686, h 536.
+
+Decoded with `image` 0.25.10 and saved directly as PNG, preserving the decoded
+JPEG pixels. Tests paste it at (282, 138) on a black 1920×1080 frame.
+The crop contains the Font window and surrounding game scene; it excludes
+HUD text, inventory, app notices, minimap, skill bar and flasks.
+
 ## `gem-sets.json`
 
 Names only: `{normal, transfigured, iconless}`.

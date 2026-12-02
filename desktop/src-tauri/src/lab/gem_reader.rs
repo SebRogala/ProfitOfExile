@@ -1220,6 +1220,52 @@ mod tests {
     mod keep_critical {
         use super::*;
 
+        /// Silent consequence: an empty or unrelated region becomes a held
+        /// gem name that the overlay prices as a real choice.
+        #[test]
+        fn empty_or_unrelated_slot_regions_hold_no_gem_guesses() {
+            let lab = lab_1080p();
+            let frame = fixture_frame();
+            let mut cases = Vec::new();
+            for (slot, rect) in lab.gem_slots.iter().enumerate() {
+                let mut empty = frame.to_rgba8();
+                // Clear twice the icon square, covering the matcher margin
+                // while leaving both neighbouring slot crops untouched.
+                for y in rect[1] - rect[3] / 2..rect[1] + rect[3] * 3 / 2 {
+                    for x in rect[0] - rect[2] / 2..rect[0] + rect[2] * 3 / 2 {
+                        empty.put_pixel(x as u32, y as u32, image::Rgba([0, 0, 0, 255]));
+                    }
+                }
+                cases.push((format!("empty slot {}", slot + 1), DynamicImage::ImageRgba8(empty), lab));
+            }
+            cases.push(("all slots empty".into(), blank(), lab));
+            cases.push(("panel chrome".into(), frame.clone(), chrome()));
+            cases.push(("CONFIRM and CRAFT".into(), frame, LabPlacements {
+                gem_slots: [[550, 460, 48, 48], [620, 460, 48, 48], [600, 600, 48, 48]],
+                ..lab
+            }));
+            for (name, bytes) in [
+                ("gameplay", include_bytes!("../../tests/fixtures/temple/screen-live-1920x1080.png").as_slice()),
+                ("mercenary panel", include_bytes!("../../tests/fixtures/merc-recruit-pc-1080p.png").as_slice()),
+            ] {
+                cases.push((name.into(), image::load_from_memory(bytes).unwrap(), lab));
+            }
+
+            for (name, frame, placements) in cases {
+                let state = test_app_state();
+                let token = arm_gem_context(&state);
+                with_refs(&state, fixture_refs().clone());
+
+                let commit = committed(read_gem_frame(
+                    &state, token, &frame, (0, 0), None, &placements, |_| Vec::new(),
+                )).expect("committed");
+
+                assert!(commit.names.is_empty(), "{name}: {:?}", commit.read);
+                assert!(held(&state).is_empty(), "{name}: {:?}", held(&state));
+                assert!(commit.status.detected_gems.is_empty(), "{name}: {:?}", commit.status.detected_gems);
+            }
+        }
+
         /// Silent consequence without it: a later unhovered press replaces
         /// the name the tooltip printed with the icon's sibling guess, and
         /// the overlay prices the wrong variant.
@@ -1272,6 +1318,28 @@ mod tests {
 
     mod keep_regression {
         use super::*;
+
+        #[test]
+        fn the_real_kbm_choice_commits_its_three_transfigured_gems() {
+            let crop = image::load_from_memory(include_bytes!(
+                "../../tests/fixtures/lab/font-gems-kbm-1920-crop.png"
+            )).unwrap();
+            let mut frame = blank();
+            image::imageops::overlay(&mut frame, &crop, 282, 138);
+            let state = test_app_state();
+            let token = arm_gem_context(&state);
+            with_refs(&state, fixture_refs().clone());
+
+            let commit = committed(press(&state, token, &frame, None, &[])).expect("committed");
+
+            let expected = ["Blight of Atrophy", "Hexblast of Contradiction", "Hexblast of Havoc"];
+            assert_eq!(commit.names, expected, "{:?}", commit.read);
+            assert_eq!(commit.read.set, Some(GemSet::Transfigured));
+            assert!(commit.read.slots.iter().all(|slot| !matches!(slot, GemSlot::Unfit { .. })), "{:?}", commit.read);
+            assert_eq!(held(&state), expected);
+            assert_eq!(commit.status.detected_gems, expected);
+            assert_eq!(last(&state), Some(commit.read));
+        }
 
         #[test]
         fn a_hovered_slot_above_the_icon_gate_is_held_by_its_tooltip_name() {
