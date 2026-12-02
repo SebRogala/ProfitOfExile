@@ -394,12 +394,21 @@ fn icon_slot(slot: IconSlot) -> GemSlot {
     }
 }
 
-/// The slot whose rect holds `cursor` (screen px), mapped into capture px.
+/// The slot whose drawn frame holds `cursor` (screen px), mapped into capture
+/// px. The frame is the icon rect plus pads measured on native 1080p KBM
+/// captures (48 px icons); neighbours split at their centres' midpoint.
 fn hovered_slot(lab: &LabPlacements, origin: (i32, i32), cursor: Option<(i32, i32)>) -> Option<usize> {
     let (x, y) = cursor.map(|(x, y)| (x - origin.0, y - origin.1))?;
-    lab.gem_slots
-        .iter()
-        .position(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])
+    let slots = &lab.gem_slots;
+    let pad = |size: i32, reference: f32| (size as f32 * reference / 48.0).round() as i32;
+    let midpoint = |a: [i32; 4], b: [i32; 4]| (a[0] + a[2] / 2 + b[0] + b[2] / 2) / 2;
+    (0..slots.len()).find(|&i| {
+        let r = slots[i];
+        let (mut left, mut right) = (r[0] - pad(r[2], 17.0), r[0] + r[2] + pad(r[2], 17.0));
+        if i > 0 { left = left.max(midpoint(slots[i - 1], r)); }
+        if i + 1 < slots.len() { right = right.min(midpoint(r, slots[i + 1])); }
+        (left..right).contains(&x) && (r[1] - pad(r[3], 16.0)..r[1] + r[3] + pad(r[3], 18.0)).contains(&y)
+    })
 }
 
 /// The pure step of a press: match the icons, run `tooltip_ocr` on the gem

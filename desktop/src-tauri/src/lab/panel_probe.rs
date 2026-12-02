@@ -1,6 +1,6 @@
 //! Pixel-only gem-choice recognition, measured on the real lab fixture.
 use std::sync::OnceLock;
-use image::RgbImage;
+use image::{GenericImageView, RgbImage};
 use crate::{capture::Capture, ssot::LabPlacements};
 
 #[derive(Debug, Clone, Copy)]
@@ -58,19 +58,82 @@ pub(crate) fn probe(frame: &Capture, lab: &LabPlacements) -> Option<GemPanelEvid
     probe_with(frame, lab, Templates::Full)
 }
 
-/// A hovered gem's tooltip covers the right of the title and the KBM CONFIRM;
-/// their left parts, measured on a hovered 1080p KBM frame, still match. The
-/// caller gates this on an armed gem context and a cursor over a slot.
+/// A hovered gem's tooltip covers the right of the title and the KBM CONFIRM.
+/// Over slots 2 and 3 their left parts, measured on a hovered 1080p KBM frame,
+/// still match; over slot 1 too little of them shows, but the popup's left
+/// border stays in view. The caller gates this on an armed gem context and a cursor over a slot frame.
 pub(crate) fn probe_hovered(frame: &Capture, lab: &LabPlacements) -> Option<GemPanelEvidence> {
-    probe_with(frame, lab, Templates::HoveredLeft)
+    probe_with(frame, lab, Templates::HoveredLeft).or_else(|| popup_border(frame, lab))
+}
+
+/// The outer-slot centre pitch and its scale against [`KBM_PITCH`].
+fn slot_pitch_scale(lab: &LabPlacements) -> Option<(f32, f32)> {
+    let centre = |r: [i32;4]| r[0] + r[2] / 2;
+    let pitch = (centre(lab.gem_slots[2]) - centre(lab.gem_slots[0])) as f32;
+    let scale = pitch / KBM_PITCH;
+    (scale.is_finite() && (0.4..=4.0).contains(&scale)).then_some((pitch, scale))
+}
+
+/// Lowest [`popup_border_score`] that counts as the gem popup, in RGB levels.
+/// Measured at native placements for POE-537: real KBM popups scored 24.25 to
+/// 50.14 (hovered slot 1: 50.14), the highest real negative 3.67 (temple).
+const POPUP_BORDER_MIN: f32 = 16.0;
+
+/// The gold left end of the gem popup's frame. The sampled columns end left of
+/// slot 1's hover area, so a tooltip or cursor drawn rightwards from any slot
+/// leaves them visible.
+fn popup_border(frame: &Capture, lab: &LabPlacements) -> Option<GemPanelEvidence> {
+    let (_, scale) = slot_pitch_scale(lab)?;
+    let slot = lab.gem_slots[1];
+    let origin = (slot[0] + slot[2] / 2 - (175.0 * scale).round() as i32, slot[1]);
+    (-4..=4).any(|dy| (-4..=4).any(|dx| popup_border_score(&frame.image, origin, scale, dx, dy)
+        .is_some_and(|score| score >= POPUP_BORDER_MIN))).then_some(GemPanelEvidence)
+}
+
+/// The weakest of the top, bottom and left border segments, all moved by the
+/// one translation `dx`, `dy` (reference px, as every offset here). `None`
+/// when any sample falls outside the frame.
+fn popup_border_score(image: &image::DynamicImage, origin: (i32, i32), scale: f32, dx: i32, dy: i32) -> Option<f32> {
+    let at = |x: i32, y: i32| (
+        origin.0 + ((x + dx) as f32 * scale).round() as i32,
+        origin.1 + ((y + dy) as f32 * scale).round() as i32,
+    );
+    let horizontal = |y: i32| -> Option<f32> {
+        let mut best = f32::NEG_INFINITY;
+        for shift in -1..=1 {
+            best = best.max(line_strength(|side| mean_rgb(image,
+                [10, 14, 18, 22, 26, 30].map(|x| at(x, y + shift + side))))?);
+        }
+        Some(best)
+    };
+    let left = line_strength(|side| mean_rgb(image, [-15, 0, 15, 30, 45, 60, 75].map(|y| at(side, y))))?;
+    Some(horizontal(-30)?.min(horizontal(84)?).min(left))
+}
+
+/// How far a line stands out as gold: the lesser of its brightness over the
+/// brighter parallel line 4 reference px to either side, and its warmth.
+fn line_strength(mean_at: impl Fn(i32) -> Option<[f32; 3]>) -> Option<f32> {
+    let brightness = |[r, g, b]: [f32; 3]| (r + g + b) / 3.0;
+    let line = mean_at(0)?;
+    let neighbour = brightness(mean_at(-4)?).max(brightness(mean_at(4)?));
+    let [r, g, b] = line;
+    Some((brightness(line) - neighbour).min((r + g) / 2.0 - b))
+}
+
+fn mean_rgb<const N: usize>(image: &image::DynamicImage, points: [(i32, i32); N]) -> Option<[f32; 3]> {
+    let mut sum = [0u32; 3];
+    for (x, y) in points {
+        let (x, y) = (u32::try_from(x).ok()?, u32::try_from(y).ok()?);
+        if !image.in_bounds(x, y) { return None; }
+        let pixel = image.get_pixel(x, y);
+        for c in 0..3 { sum[c] += pixel[c] as u32; }
+    }
+    Some(sum.map(|total| total as f32 / N as f32))
 }
 
 fn probe_with(frame: &Capture, lab: &LabPlacements, templates: Templates) -> Option<GemPanelEvidence> {
     let slot = lab.gem_slots[1];
-    let centre = |r: [i32;4]| r[0] + r[2] / 2;
-    let pitch = (centre(lab.gem_slots[2]) - centre(lab.gem_slots[0])) as f32;
-    let scale = pitch / KBM_PITCH;
-    if !scale.is_finite() || !(0.4..=4.0).contains(&scale) { return None; }
+    let (pitch, scale) = slot_pitch_scale(lab)?;
     let x = slot[0] + slot[2] / 2 - (88.0 * scale).round() as i32;
     let y = slot[1] - (157.0 * scale).round() as i32;
     let (title, confirm) = assets();
