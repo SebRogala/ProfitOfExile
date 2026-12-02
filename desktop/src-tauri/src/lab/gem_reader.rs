@@ -1794,6 +1794,9 @@ mod tests {
         struct PickerWorld {
             state: AppState,
             consumed: Mutex<Vec<ReaderId>>,
+            tooltip: Option<fn(&DynamicImage) -> Vec<String>>,
+            tooltip_calls: std::sync::atomic::AtomicUsize,
+            commit: Mutex<Option<GemCommit>>,
         }
 
         /// The gem picker reader as `LabGemReader::prepare` builds it: the
@@ -1802,11 +1805,11 @@ mod tests {
         struct GemPickerPending(PendingGemRead);
         impl ScreenReader<PickerWorld> for GemPickerReader {
             fn id(&self) -> ReaderId { ReaderId::Gem }
-            fn prepare(&self, world: &PickerWorld, _press: &Press) -> Option<Box<dyn PendingRead<PickerWorld>>> {
+            fn prepare(&self, world: &PickerWorld, press: &Press) -> Option<Box<dyn PendingRead<PickerWorld>>> {
                 Some(Box::new(GemPickerPending(PendingGemRead {
                     identity: crate::lab::commands::gem_read_identity(&world.state),
-                    generation: 0,
-                    cursor: None,
+                    generation: gem_vocab::preload_snapshot(&world.state).0,
+                    cursor: press.cursor,
                     prompt: None,
                     lab: None,
                 })))
@@ -1816,8 +1819,24 @@ mod tests {
             fn probe(&mut self, frame: &Arc<Capture>, world: &PickerWorld) -> Result<bool, String> {
                 Ok(self.0.probe_in(frame, &world.state))
             }
-            fn consume(self: Box<Self>, _frame: Result<&Arc<Capture>, &str>, world: &PickerWorld) {
+            fn consume(self: Box<Self>, frame: Result<&Arc<Capture>, &str>, world: &PickerWorld) {
                 world.consumed.lock().unwrap().push(ReaderId::Gem);
+                if let Some(ocr) = world.tooltip {
+                    let frame = frame.unwrap();
+                    let lab = self.0.lab.expect("selected probe retains resolved placements");
+                    let vocab = gem_vocab::current(&world.state.lab_scan).unwrap();
+                    let ready = tauri::async_runtime::block_on(ready_gem_frame(
+                        &world.state, self.0.identity, frame.clone(), async { Ok(vocab) },
+                    )).unwrap().expect("selected identity prepares its gem context");
+                    assert!(Arc::ptr_eq(frame, &ready.frame), "consume keeps the selected capture");
+                    *world.commit.lock().unwrap() = committed(read_gem_frame_with_vocab(
+                        &world.state, ready.token, &ready.frame.image, ready.frame.origin,
+                        self.0.cursor, &lab, &ready.vocab, |band| {
+                            world.tooltip_calls.fetch_add(1, Ordering::SeqCst);
+                            ocr(band)
+                        },
+                    ));
+                }
             }
         }
 
@@ -1853,7 +1872,43 @@ mod tests {
         fn armed_world() -> PickerWorld {
             let state = test_app_state();
             arm_gem_context(&state);
-            PickerWorld { state, consumed: Mutex::new(Vec::new()) }
+            PickerWorld { state, consumed: Mutex::new(Vec::new()), tooltip: None,
+                tooltip_calls: 0.into(), commit: Mutex::new(None) }
+        }
+
+        fn hovered_font() -> Capture {
+            let mut image = blank();
+            for (bytes, x, y) in [
+                (include_bytes!("../../tests/fixtures/lab/font-gems-kbm-1920-hovered-crop.png").as_slice(), 282, 138),
+                (include_bytes!("../../tests/fixtures/lab/font-gems-kbm-1920-hovered-header.png").as_slice(), 678, 0),
+            ] {
+                image::imageops::overlay(&mut image, &image::load_from_memory(bytes).unwrap(), x, y);
+            }
+            Capture { image, monitor_id: 3, origin: (-1920, 120),
+                client: [0, 0, 1920, 1080], timing: Default::default() }
+        }
+
+        fn hover_world(ocr: fn(&DynamicImage) -> Vec<String>) -> PickerWorld {
+            let mut world = armed_world();
+            let sets: serde_json::Value = serde_json::from_str(include_str!("../../tests/fixtures/lab/gem-sets.json")).unwrap();
+            let names = ["normal", "transfigured"].into_iter()
+                .flat_map(|key| sets[key].as_array().unwrap().iter().map(|name| name.as_str().unwrap().to_string()))
+                .collect();
+            let generation = gem_vocab::preload_snapshot(&world.state).0;
+            assert!(gem_vocab::install_gem_matcher(&world.state.lab_scan, generation, names));
+            assert!(gem_vocab::install_gem_refs(&world.state.lab_scan, generation, fixture_refs().clone()));
+            world.tooltip = Some(ocr);
+            world
+        }
+
+        fn tooltip_name(_: &DynamicImage) -> Vec<String> { lines(&["Hexblast of Contradiction"]) }
+
+        fn dispatch_frame(world: &PickerWorld, frame: Capture, cursor: Option<(i32, i32)>, between: impl FnOnce(&AppState)) -> DispatchOutcome {
+            let prepared = prepare_press(Press { cursor }, Duration::ZERO, &[&GemPickerReader], world);
+            between(&world.state);
+            let mut grab = Some(frame);
+            dispatch_press(prepared, world, &mut |_| {}, &mut || Ok(grab.take().expect("one grab per press")),
+                &mut |_| panic!("no dismissal to await"))
         }
 
         /// One press on the picker frame; `between` runs after prepare and
@@ -1868,6 +1923,37 @@ mod tests {
 
         mod keep_regression {
             use super::*;
+
+            #[test]
+            fn an_armed_hovered_font_press_commits_slot_two_from_the_tooltip() {
+                let world = hover_world(|band| {
+                    assert_eq!((band.width(), band.height()), (1920, 40), "lab.gem uses the full-width name band");
+                    let header = image::load_from_memory(include_bytes!(
+                        "../../tests/fixtures/lab/font-gems-kbm-1920-hovered-header.png"
+                    )).unwrap();
+                    assert_eq!(band.crop_imm(678, 0, 598, 38).to_rgb8(), header.to_rgb8(),
+                        "OCR receives the saved header pixels at their source offset");
+                    assert_eq!(band.to_rgb8(), hovered_font().image.crop_imm(0, 0, 1920, 40).to_rgb8());
+                    tooltip_name(band)
+                });
+                let frame = hovered_font();
+                let cursor = centre_of(1).map(|(x, y)| (x + frame.origin.0, y + frame.origin.1));
+                assert_eq!(centre_of(1), Some((629, 397)));
+
+                let outcome = dispatch_frame(&world, frame, cursor, |_| {});
+
+                assert_eq!(outcome, DispatchOutcome::Selected(ReaderId::Gem),
+                    "an armed hovered Font press must reach tooltip OCR despite the covered title and CONFIRM");
+                let commit = world.commit.lock().unwrap();
+                let commit = commit.as_ref().expect("the selected press commits a read");
+                assert_eq!(commit.read.slots[1], GemSlot::Certain {
+                    name: "Hexblast of Contradiction".into(), margin: None, source: SlotSource::Tooltip,
+                });
+                assert!(commit.names.iter().any(|name| name == "Hexblast of Contradiction"));
+                assert_eq!(held(&world.state), commit.names);
+                assert_eq!(last(&world.state), Some(commit.read.clone()));
+                assert_eq!(world.tooltip_calls.load(Ordering::SeqCst), 1);
+            }
 
             // keep:regression (POE-521): a gem lifecycle bump between prepare and
             // the grab made `prepare_gem_context` refuse inside the gem reader's
@@ -1889,6 +1975,47 @@ mod tests {
 
         mod keep_critical {
             use super::*;
+
+            /// Silent consequence: unrelated text becomes a plausible held gem
+            /// that the comparator prices as the player's Font choice (AC-4).
+            #[test]
+            fn invalid_hover_presses_publish_no_plausible_gem_from_unrelated_text() {
+                for case in ["off slot", "temple", "mercenary", "unarmed", "stale identity", "manual band unset", "manual band outside"] {
+                    let world = hover_world(tooltip_name);
+                    let mut frame = hovered_font();
+                    match case {
+                        "temple" => frame.image = image::load_from_memory(include_bytes!("../../tests/fixtures/temple/screen-live-1920x1080.png")).unwrap(),
+                        "mercenary" => frame.image = image::load_from_memory(include_bytes!("../../tests/fixtures/merc-recruit-pc-1080p.png")).unwrap(),
+                        "unarmed" => { disarm_gem_context(&world.state, false); }
+                        "manual band unset" | "manual band outside" => {
+                            use crate::ssot::{ManualRegions, OcrRegionsMode, OcrRegionsSetting, ScreenRef};
+                            *world.state.ocr_regions.lock().unwrap() = OcrRegionsSetting {
+                                mode: OcrRegionsMode::Manual,
+                                manual: Some(ManualRegions {
+                                    set_on: ScreenRef { width: 1920, height: 1080, origin: [-1920, 120], at_ms: 1 },
+                                    edited: true, lab_gem_slots: Some([506, 373, 246, 48]),
+                                    lab_gem: (case == "manual band outside").then_some([2000, 0, 598, 38]),
+                                    lab_font: None, temple_panel: None, merc_panel: None,
+                                }),
+                            };
+                        }
+                        _ => {}
+                    }
+                    let point = if case == "off slot" { Some((100, 800)) } else { centre_of(1) };
+                    let cursor = point.map(|(x, y)| (x + frame.origin.0, y + frame.origin.1));
+
+                    let outcome = dispatch_frame(&world, frame, cursor, |state| {
+                        if case == "stale identity" { state.lab_scan.gem_lifecycle.fetch_add(1, Ordering::SeqCst); }
+                    });
+
+                    assert_eq!(outcome, DispatchOutcome::NoMatch, "{case}: no Gem selection");
+                    assert!(world.consumed.lock().unwrap().is_empty(), "{case}: no read consumed");
+                    assert_eq!(world.tooltip_calls.load(Ordering::SeqCst), 0, "{case}: no tooltip OCR");
+                    assert!(world.commit.lock().unwrap().is_none(), "{case}: no commit");
+                    assert!(held(&world.state).is_empty(), "{case}: no held gems");
+                    assert_eq!(last(&world.state), None, "{case}: no stored read");
+                }
+            }
 
             /// Silent consequence: the picker frame read as font options shows
             /// the options card for a gem choice the player is making (POE-517).

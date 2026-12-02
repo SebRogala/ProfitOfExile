@@ -59,6 +59,23 @@ JPEG pixels. Tests paste it at (282, 138) on a black 1920×1080 frame.
 The crop contains the Font window and surrounding game scene; it excludes
 HUD text, inventory, app notices, minimap, skill bar and flasks.
 
+## `font-gems-kbm-1920-hovered-crop.png`
+
+Current POE-537 regression fixture from the Operator's hovered 1920×1080 JPEG capture, reported 2026-12-02.
+Source rectangle: x 282, y 138, w 686, h 536; tests paste it at (282, 138) on black 1920×1080.
+The Font window includes the tooltip body covering part of its title and CONFIRM.
+The cursor hovers slot 2, Hexblast of Contradiction; its resolved slot centre is (629, 397).
+Decoded with `image` 0.25.10 and saved directly as PNG, preserving the decoded JPEG pixels.
+The crop excludes HUD text, inventory, app notices, minimap, skill bar and flasks.
+
+## `font-gems-kbm-1920-hovered-header.png`
+
+Current POE-537 tooltip name plate from the same hovered capture, decoded and saved with `image` 0.25.10.
+Source rectangle: x 678, y 0, w 598, h 38; tests paste it at (678, 0).
+It contains Hexblast of Contradiction's name and excludes HUD text below y 40.
+The real `lab.gem` OCR band, [0, 0, 1920, 40], contains the complete header.
+The dispatcher regression checks these pixels before its injected OCR returns the name; it does not test Windows OCR recognition.
+
 ## `gem-sets.json`
 
 Names only: `{normal, transfigured, iconless}`.
