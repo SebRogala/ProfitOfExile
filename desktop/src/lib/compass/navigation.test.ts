@@ -71,11 +71,8 @@ describe('editor secret passage routing', () => {
 			{ id: '9', name: 'Mansion Passage', x: '2', exits: { NE: '10' } },
 			{ id: '10', name: "Aspirant's Trial", x: '3', exits: {} },
 		]);
-		const atRoom6 = processEvents(layout, [
-			{ type: 'PlazaEntered' },
-			{ type: 'RoomChanged', name: 'Sepulchre Atrium' },
-		], 'shortest');
-		expect(atRoom6.plannedRoute.slice(0, 4)).toEqual(['6', '8', '6', '9']);
+		const loaded = processEvents(layout, [], 'shortest');
+		expect(loaded.plannedRoute).toEqual(['5', '6', '8', '6', '9', '10']);
 		const paired: LabLayout = {
 			...layout,
 			rooms: layout.rooms.map((room) => ({
@@ -84,8 +81,8 @@ describe('editor secret passage routing', () => {
 					: room.id === '9' ? { ...room.exits, C: '8' } : { ...room.exits },
 			})),
 		};
-		const reloaded = loadLayout(atRoom6, paired);
-		expect(reloaded.plannedRoute.slice(0, 3)).toEqual(['6', '8', '9']);
+		const reloaded = loadLayout(loaded, paired);
+		expect(reloaded.plannedRoute).toEqual(['5', '6', '8', '9', '10']);
 	});
 });
 

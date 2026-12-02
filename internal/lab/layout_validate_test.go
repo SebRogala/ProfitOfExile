@@ -128,8 +128,8 @@ func TestSetSecretPassage_keep_critical_clear_removes_every_edge_to_the_room(t *
 func TestSetSecretPassage_keep_critical_imported_passage_changes_only_on_explicit_clear(t *testing.T) {
 	for _, tc := range []struct {
 		name, stored, next string
-		room              int
-		clear             bool
+		room               int
+		clear              bool
 	}{
 		{"mark imported end", "", "Well", 0, false},
 		{"resave imported end", "Well", "Well", 0, false},
