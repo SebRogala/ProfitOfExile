@@ -606,9 +606,9 @@ fn publish_gem_frame(app: &AppHandle, token: u64, read: GemFrameRead, prompt: Op
                 app_log(
                     app,
                     format!(
-                        "Gem read: icons above the gate (joint icon RMSE {:.1} > {:.1}): {} — all slots uncertain, hover a gem and press",
+                        "Gem read: icons above the gate (joint icon RMSE {:.1}; at least one slot RMSE > {:.1}): {} — all slots uncertain, hover a gem and press",
                         gate.joint,
-                        gem_icons::ICON_FIT_JOINT_RMSE_MAX,
+                        gem_icons::ICON_FIT_SLOT_RMSE_MAX,
                         best.join(" | "),
                     ),
                 );

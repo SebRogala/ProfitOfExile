@@ -43,27 +43,41 @@ const TOP_CANDIDATES: usize = 3;
 /// each uncertain slot as its flagged best candidate.
 pub(crate) const UNCERTAIN_MARGIN: f32 = 1.4;
 
-/// The icon-fit gate: above this sum of the three slots' best RMSE (chosen
-/// set, 48 px) the slots do not fit the references and no slot is certain.
-/// Panel presence is `panel_probe`'s (title plus lit CONFIRM) and the reader
-/// only sees probed frames, so the gate never discards one.
+/// Each slot's best RMSE in the jointly chosen set must fit this bound
+/// (48 px). One failing slot rejects all three icon guesses; strong peers
+/// cannot hide an empty slot. Panel presence remains `panel_probe`'s job.
 ///
-/// **PROVISIONAL.** The value was set 2026-11-13 as a presence gate on the
-/// POE-397 corpus (frames 0000-0012), where 85 is close to the geometric mean
-/// of the gem screen's 53.9 and the closest non-panel region's 128.1:
+/// Measured 2026-12-02 with image 0.25.10 and all 338 normal / 202
+/// transfigured references. Positive rows list best RMSE (runner-up margin)
+/// left to right; negative rows list best RMSE in the transfigured set.
 ///
-/// | Frame / region | Joint best RMSE |
-/// |---|---|
-/// | 0012 gem screen (3 correct, transfigured) | 53.9 spike / 54.1 this code (4K-derived 50.9, 16:10-derived 57.4) |
-/// | 0000-0011 gameplay at the slot positions | 128.1-146.2 |
-/// | 0012 panel chrome above the slots | 146.9 spike / 148.3 this code |
-/// | 0012 CONFIRM / CRAFT buttons | 131.5 |
-/// | 0000 quest-tracker text on dark | 145.6 |
+/// | Frame / region | Slot 1 | Slot 2 | Slot 3 |
+/// |---|---|---|---|
+/// | 1080p | 19.2287 (1.5923) | 15.9760 (1.6858) | 18.8832 (1.4275) |
+/// | 4K derivation | 19.3440 (1.5564) | 13.8839 (1.8908) | 17.6949 (1.5057) |
+/// | 16:10 derivation | 21.1224 (1.4334) | 17.8964 (1.4543) | 18.4195 (1.4360) |
+/// | Cruel crop | 26.0175 (1.5499) | 18.9717 (1.8301) | 16.5782 (2.3061) |
+/// | Detonate Dead slot row | 13.4077 (2.0748) | 14.1392 (1.8174) | 15.2625 (1.8142) |
+/// | Controller crop | 16.2755 (1.8836) | 13.9544 (2.3936) | 19.7721 (1.6159) |
+/// | KBM 1920 crop | 28.9090 (1.7238) | 24.2502 (1.4705) | 38.2621 (1.4000) |
+/// | Panel chrome | 49.5326 | 49.3898 | 49.4086 |
+/// | CONFIRM / CRAFT | 44.9828 | 43.8584 | 41.4107 |
+/// | Gameplay temple | 44.8923 | 41.7055 | 40.0911 |
+/// | Non-Font merc / empty black | 49.9250 | 49.9250 | 49.9250 |
 ///
-/// As a fit threshold it is unmeasured: 2026-11-29 app logs show probed
-/// panels at 86.4 (read at or below 85 on the press 3 s later) and 88.3 (a
-/// Dedication panel, every press), with no capture of either.
-pub(crate) const ICON_FIT_JOINT_RMSE_MAX: f32 = 85.0;
+/// Limited-corpus headroom: 40 leaves 1.7379 above the worst positive.
+/// Even choosing each negative slot's best across both sets, every sampled
+/// negative panel has at least one slot >=43.6602, 3.6602 above the bound.
+/// A gameplay slot alone scores 36.7637; this is an all-three fit check,
+/// not a standalone presence detector. Synthetic washed siblings reach
+/// 37.7735, so retain `UNCERTAIN_MARGIN`: fit alone cannot prove identity.
+/// KBM slot 3 rounds to margin 1.4000 and can remain a held best candidate.
+///
+/// Historical, unavailable samples: the old joint gate was 85; 2026-11-29
+/// logs show probed panels at joint 86.4 and 88.3 without captures. Earlier
+/// POE-397 gameplay joints 128.1-146.2 and quest text 145.6 have no current
+/// per-slot measurements and do not establish this bound's headroom.
+pub(crate) const ICON_FIT_SLOT_RMSE_MAX: f32 = 40.0;
 
 /// Which half of the gem dictionary a Font frame shows. A frame never mixes
 /// them (docs/GAME-FACTS.md § Divine Font).
@@ -228,7 +242,7 @@ pub(crate) enum IconSlot {
 /// The icon verdict on a frame's three slots.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum IconRead {
-    /// The chosen set's joint score is above the gate, judged on a complete
+    /// A chosen-set slot's best score exceeds the gate, judged on a complete
     /// reference population: each slot's best candidates, none certain.
     AboveGate { set: GemSet, joint: f32, slots: [Vec<Candidate>; 3] },
     /// The references cannot support the gate: none loaded, or the population
@@ -265,7 +279,7 @@ fn classify_ranked(refs: &GemIconRefs, ranked: &[(GemSet, [Vec<Candidate>; 3], f
         return IconRead::Unavailable { joint: f32::INFINITY };
     };
     let (set, lists, joint) = chosen;
-    if *joint > ICON_FIT_JOINT_RMSE_MAX {
+    if lists.iter().any(|list| list[0].rmse > ICON_FIT_SLOT_RMSE_MAX) {
         return if refs.incomplete {
             IconRead::Unavailable { joint: *joint }
         } else {
