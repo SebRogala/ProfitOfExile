@@ -182,6 +182,8 @@ func SanitizeLayout(layout *LabLayout) {
 	}
 }
 
+func SetSecretPassage(layout *LabLayout, room *LabRoom, name string) {}
+
 // RelabelExits reassigns which door direction each of a room's exits uses.
 // exits must name every target of the room's regular (non-'C') exits exactly
 // once, each under a distinct compass direction: a relabel, never an added or

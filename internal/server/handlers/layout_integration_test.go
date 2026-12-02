@@ -24,7 +24,7 @@ import (
 // router serving PatchRoom against it. PatchRoom only edits today's row, so the
 // fixture takes that row's place and puts any row it displaced back when the
 // test ends.
-func patchRoomFixture(t *testing.T) (http.Handler, *lab.LayoutRepository) {
+func patchRoomFixture(t *testing.T, rooms ...lab.LabRoom) (http.Handler, *lab.LayoutRepository) {
 	t.Helper()
 	pool := labRunsPool(t)
 	ctx := context.Background()
@@ -58,6 +58,9 @@ func patchRoomFixture(t *testing.T) (http.Handler, *lab.LayoutRepository) {
 		room("8", map[string]string{}), room("9", map[string]string{}), room("10", map[string]string{}),
 		room("11", map[string]string{}), room("12", map[string]string{}),
 	}}
+	if len(rooms) > 0 {
+		layout.Rooms = rooms
+	}
 	raw, err := json.Marshal(layout)
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +108,51 @@ func TestPatchRoom_keep_happy_persists_a_relabelled_trial_exit(t *testing.T) {
 	want := map[string]string{"N": "9", "W": "8", "SE": "10", "C": "12"}
 	if got := storedExits(t, repo); !maps.Equal(got, want) {
 		t.Fatalf("stored exits = %v, want %v", got, want)
+	}
+}
+
+func TestPatchRoom_keep_regression_persists_reciprocal_secret_passage(t *testing.T) {
+	// Rebuilt from the reported log; golden-key and golden-door placement is inferred.
+	h, repo := patchRoomFixture(t,
+		lab.LabRoom{ID: "5", Name: "Aspirant's Trial", Exits: map[string]string{"NE": "6"}},
+		lab.LabRoom{ID: "6", Name: "Sepulchre Atrium", Contents: []string{"golden-door"}, Exits: map[string]string{"NW": "8", "NE": "9"}},
+		lab.LabRoom{ID: "8", Name: "Basilica Annex", Contents: []string{"golden-key"}},
+		lab.LabRoom{ID: "9", Name: "Mansion Passage", Exits: map[string]string{"NE": "10"}},
+		lab.LabRoom{ID: "10", Name: "Aspirant's Trial", Exits: map[string]string{}},
+	)
+	for _, patch := range []struct{ id, body string }{
+		{"9", `{"secret_passage":"Well"}`},
+		{"8", `{"secret_passage":"Fountain"}`},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPatch, "/api/lab/layout/normal/room/"+patch.id, bytes.NewReader([]byte(patch.body))))
+		if w.Code != http.StatusOK {
+			t.Fatalf("room %s PATCH status %d: %s", patch.id, w.Code, w.Body)
+		}
+	}
+	raw, err := repo.GetLayout(context.Background(), "Normal", time.Now().UTC().Format("2006-01-02"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored lab.LabLayout
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[string]string{
+		"5": {"NE": "6"}, "6": {"NW": "8", "NE": "9"},
+		"8": {"C": "9"}, "9": {"NE": "10", "C": "8"}, "10": {},
+	}
+	if len(stored.Rooms) != len(want) {
+		t.Fatalf("stored %d rooms, want %d", len(stored.Rooms), len(want))
+	}
+	for _, room := range stored.Rooms {
+		exits, ok := want[room.ID]
+		if !ok || !maps.Equal(room.Exits, exits) {
+			t.Errorf("stored room %s exits = %v, want %v", room.ID, room.Exits, exits)
+		}
+		if name := map[string]string{"9": "Well", "8": "Fountain"}[room.ID]; room.SecretPassage != name {
+			t.Errorf("stored room %s mark = %q, want %q", room.ID, room.SecretPassage, name)
+		}
 	}
 }
 

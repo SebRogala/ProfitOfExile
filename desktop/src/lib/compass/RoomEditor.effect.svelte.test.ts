@@ -47,6 +47,23 @@ function secretSelect(): HTMLSelectElement {
 const room3 = july29.rooms.find((r) => r.id === '3')!;
 
 describe('RoomEditor secret passage', () => {
+	// keep:critical — a plausible UI clear otherwise leaves the server's route intact.
+	it('keep:critical sends an empty passage when None is saved on a marked room', async () => {
+		mountEditor({ ...room3, secret_passage: 'Fountain' });
+		const select = secretSelect();
+		expect(select.value).toBe('Fountain');
+		const none = [...select.options].find((option) => option.text === 'None')!;
+		expect(none).toBeDefined();
+		// happy-dom's :checked needs the same selectedIndex bridge as pickDoor.
+		const query = select.querySelector.bind(select);
+		vi.spyOn(select, 'querySelector').mockImplementation(((q: string) =>
+			q === ':checked' ? (select.options[select.selectedIndex] ?? null) : query(q)) as typeof select.querySelector);
+		select.value = none.value;
+		flushSync(() => select.dispatchEvent(new Event('change', { bubbles: true })));
+		expect(document.querySelector<HTMLButtonElement>('.save-btn')!.textContent?.trim()).toBe('Save for Everyone');
+		expect(await savedPatch()).toHaveProperty('secret_passage', '');
+	});
+
 	it('keep:regression offers Fountain, the passage poelab names, to a room without one', () => {
 		mountEditor({ ...room3, secret_passage: undefined });
 		expect([...secretSelect().options].map((o) => o.value)).toContain('Fountain');

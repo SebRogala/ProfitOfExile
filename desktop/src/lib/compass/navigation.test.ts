@@ -60,6 +60,35 @@ function processEvents(
 	return state;
 }
 
+describe('editor secret passage routing', () => {
+	it('keep:regression shortens the rebuilt room 6 route through the 8 to 9 passage', () => {
+		// Rebuilt from the reported log, not a stored daily layout.
+		// Room 8's golden key and room 6's golden door are inferred from the detour.
+		const layout = makeLayout([
+			{ id: '5', name: "Aspirant's Trial", x: '0', exits: { NE: '6' } },
+			{ id: '6', name: 'Sepulchre Atrium', x: '1', contents: ['golden-door'], exits: { NW: '8', NE: '9' } },
+			{ id: '8', name: 'Basilica Annex', x: '1', contents: ['golden-key'], exits: {} },
+			{ id: '9', name: 'Mansion Passage', x: '2', exits: { NE: '10' } },
+			{ id: '10', name: "Aspirant's Trial", x: '3', exits: {} },
+		]);
+		const atRoom6 = processEvents(layout, [
+			{ type: 'PlazaEntered' },
+			{ type: 'RoomChanged', name: 'Sepulchre Atrium' },
+		], 'shortest');
+		expect(atRoom6.plannedRoute.slice(0, 4)).toEqual(['6', '8', '6', '9']);
+		const paired: LabLayout = {
+			...layout,
+			rooms: layout.rooms.map((room) => ({
+				...room,
+				exits: room.id === '8' ? { ...room.exits, C: '9' }
+					: room.id === '9' ? { ...room.exits, C: '8' } : { ...room.exits },
+			})),
+		};
+		const reloaded = loadLayout(atRoom6, paired);
+		expect(reloaded.plannedRoute.slice(0, 3)).toEqual(['6', '8', '9']);
+	});
+});
+
 describe('RoomChanged disambiguation', () => {
 	// Layout with two rooms named "Basilica Halls" — a common lab pattern.
 	//
