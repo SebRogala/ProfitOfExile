@@ -60,10 +60,17 @@ impl PendingGemRead {
         let resolved = crate::ssot::regions::current(state, Some((frame.image.width(), frame.image.height())));
         if resolved.unread.contains(&crate::ssot::regions::RegionKey::LabGemSlots) { return false; }
         let lab = resolved.placements.lab;
-        if super::panel_probe::probe(frame, &lab).is_none() { return false; }
+        let band_unread = resolved.unread.contains(&crate::ssot::regions::RegionKey::LabGem);
+        // The hovered-evidence fallback stands only where hover OCR will run:
+        // an armed context, a readable band and the cursor over a resolved slot.
+        let hovered = !band_unread
+            && armed_token(&state.lab_scan).is_some()
+            && hovered_slot(&lab, frame.origin, self.cursor).is_some();
+        if super::panel_probe::probe(frame, &lab).is_none()
+            && !(hovered && super::panel_probe::probe_hovered(frame, &lab).is_some()) { return false; }
         // An unread tooltip band suppresses hover OCR while preserving the
         // selected frame's icon read through consume and read_gem_frame_with_vocab.
-        if resolved.unread.contains(&crate::ssot::regions::RegionKey::LabGem) { self.cursor = None; }
+        if band_unread { self.cursor = None; }
         self.lab = Some(lab);
         true
     }

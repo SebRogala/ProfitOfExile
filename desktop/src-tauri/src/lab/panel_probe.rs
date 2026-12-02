@@ -51,7 +51,21 @@ fn font_title_above_popup(image: &RgbImage, title: &RgbImage, x: i32, max_y: i32
     (0..=max_y).rev().any(|y| (-margin..=margin).any(|dx| matches(image, title, x + dx, y)))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Templates { Full, HoveredLeft }
+
 pub(crate) fn probe(frame: &Capture, lab: &LabPlacements) -> Option<GemPanelEvidence> {
+    probe_with(frame, lab, Templates::Full)
+}
+
+/// A hovered gem's tooltip covers the right of the title and the KBM CONFIRM;
+/// their left parts, measured on a hovered 1080p KBM frame, still match. The
+/// caller gates this on an armed gem context and a cursor over a slot.
+pub(crate) fn probe_hovered(frame: &Capture, lab: &LabPlacements) -> Option<GemPanelEvidence> {
+    probe_with(frame, lab, Templates::HoveredLeft)
+}
+
+fn probe_with(frame: &Capture, lab: &LabPlacements, templates: Templates) -> Option<GemPanelEvidence> {
     let slot = lab.gem_slots[1];
     let centre = |r: [i32;4]| r[0] + r[2] / 2;
     let pitch = (centre(lab.gem_slots[2]) - centre(lab.gem_slots[0])) as f32;
@@ -66,23 +80,31 @@ pub(crate) fn probe(frame: &Capture, lab: &LabPlacements) -> Option<GemPanelEvid
             (template.width() as f32 * scale).round() as u32,
             (template.height() as f32 * scale).round() as u32, image::imageops::FilterType::Lanczos3)
     };
-    let (title, confirm) = (resize(title, KBM_PITCH), resize(confirm, KBM_PITCH));
-    let controller = resize(controller_confirm(), CONTROLLER_PITCH);
+    let (title, confirm) = match templates {
+        Templates::Full => (resize(title, KBM_PITCH), resize(confirm, KBM_PITCH)),
+        Templates::HoveredLeft => (
+            resize(&image::imageops::crop_imm(title, 0, 0, 96, 40).to_image(), KBM_PITCH),
+            resize(&image::imageops::crop_imm(confirm, 0, 0, 90, 36).to_image(), KBM_PITCH),
+        ),
+    };
+    let controller = (templates == Templates::Full).then(|| resize(controller_confirm(), CONTROLLER_PITCH));
+    let confirm_width = confirm.width().max(controller.as_ref().map_or(0, |c| c.width()));
+    let confirm_height = confirm.height().max(controller.as_ref().map_or(0, |c| c.height()));
     let margin = (4.0 * scale).ceil() as i32;
     let (cx, cy) = ((2.0 * scale).round() as i32, (250.0 * scale).round() as i32);
     let left = (x - margin).min(x + cx - margin).max(0);
     let right = (x + margin + title.width() as i32)
-        .max(x + cx + margin + confirm.width().max(controller.width()) as i32)
+        .max(x + cx + margin + confirm_width as i32)
         .min(frame.image.width() as i32);
     let bottom = (y + margin + title.height() as i32)
-        .max(y + cy + margin + confirm.height().max(controller.height()) as i32)
+        .max(y + cy + margin + confirm_height as i32)
         .min(frame.image.height() as i32);
     if right <= left || bottom <= 0 { return None; }
     let image = frame.image.crop_imm(left as u32, 0, (right - left) as u32, bottom as u32).to_rgb8();
     let x = x - left;
     // KBM shows a grey CONFIRM, the controller UI an orange plate (its RB badge
     // sits outside the template); either one at the slot-relative position counts.
-    let confirm_found = [&confirm, &controller].into_iter().any(|template| (-margin..=margin)
+    let confirm_found = std::iter::once(&confirm).chain(controller.as_ref()).any(|template| (-margin..=margin)
         .any(|dy| (-margin..=margin).any(|dx| matches(&image, template, x + cx + dx, y + cy + dy))));
     // The Font window behind the popup grows with difficulty (Cruel lifts the
     // title 26 px at 1080p) while the popup and CONFIRM stay fixed to the slots,
