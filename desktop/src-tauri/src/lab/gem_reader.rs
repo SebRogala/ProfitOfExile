@@ -1895,6 +1895,18 @@ mod tests {
                 client: [0, 0, 1920, 1080], timing: Default::default() }
         }
 
+        fn hovered_font_slot_one() -> Capture {
+            let mut image = blank();
+            for (bytes, x, y) in [
+                (include_bytes!("../../tests/fixtures/lab/font-gems-kbm-1920-hovered-slot1-crop.png").as_slice(), 288, 138),
+                (include_bytes!("../../tests/fixtures/lab/font-gems-kbm-1920-hovered-slot1-header.png").as_slice(), 578, 0),
+            ] {
+                image::imageops::overlay(&mut image, &image::load_from_memory(bytes).unwrap(), x, y);
+            }
+            Capture { image, monitor_id: 3, origin: (-1920, 120),
+                client: [0, 0, 1920, 1080], timing: Default::default() }
+        }
+
         fn hover_world(ocr: fn(&DynamicImage) -> Vec<String>) -> PickerWorld {
             let mut world = armed_world();
             let sets: serde_json::Value = serde_json::from_str(include_str!("../../tests/fixtures/lab/gem-sets.json")).unwrap();
@@ -1930,6 +1942,55 @@ mod tests {
 
         mod keep_regression {
             use super::*;
+
+            #[test]
+            fn an_armed_hovered_font_press_commits_slot_one_from_the_tooltip() {
+                // The injected OCR engine returns the fixture's gem name after checking the band.
+                let world = hover_world(|band| {
+                    assert_eq!((band.width(), band.height()), (1920, 40));
+                    let header = image::load_from_memory(include_bytes!(
+                        "../../tests/fixtures/lab/font-gems-kbm-1920-hovered-slot1-header.png"
+                    )).unwrap();
+                    assert_eq!(band.crop_imm(578, 0, 837, 36).to_rgb8(), header.to_rgb8());
+                    assert_eq!(band.to_rgb8(), hovered_font_slot_one().image.crop_imm(0, 0, 1920, 40).to_rgb8());
+                    lines(&["Void Sphere of Rending"])
+                });
+                let frame = hovered_font_slot_one();
+                let cursor = centre_of(0).map(|(x, y)| (x + frame.origin.0, y + frame.origin.1));
+
+                let outcome = dispatch_frame(&world, frame, cursor, |_| {});
+
+                assert_eq!(
+                    outcome, DispatchOutcome::Selected(ReaderId::Gem),
+                    "the armed press over slot 1 must select Gem despite the tooltip occlusion"
+                );
+                assert_eq!(world.tooltip_calls.load(Ordering::SeqCst), 1);
+                let read = last(&world.state).expect("the selected press stores a read");
+                assert_eq!(read.slots[0], GemSlot::Certain {
+                    name: "Void Sphere of Rending".into(), margin: None, source: SlotSource::Tooltip,
+                });
+            }
+
+            #[test]
+            fn an_armed_press_on_the_slot_two_frame_commits_its_tooltip() {
+                for (x, y) in [(660, 397), (629, 358), (629, 436)] {
+                    let world = hover_world(tooltip_name);
+                    let frame = hovered_font();
+                    let cursor = Some((x + frame.origin.0, y + frame.origin.1));
+
+                    let outcome = dispatch_frame(&world, frame, cursor, |_| {});
+
+                    assert_eq!(
+                        outcome, DispatchOutcome::Selected(ReaderId::Gem),
+                        "the slot 2 frame at ({x}, {y}) must select Gem"
+                    );
+                    assert_eq!(world.tooltip_calls.load(Ordering::SeqCst), 1, "cursor ({x}, {y})");
+                    let read = last(&world.state).expect("the selected press stores a read");
+                    assert_eq!(read.slots[1], GemSlot::Certain {
+                        name: "Hexblast of Contradiction".into(), margin: None, source: SlotSource::Tooltip,
+                    }, "cursor ({x}, {y})");
+                }
+            }
 
             #[test]
             fn an_armed_hovered_font_press_commits_slot_two_from_the_tooltip() {
@@ -1982,6 +2043,31 @@ mod tests {
 
         mod keep_critical {
             use super::*;
+
+            /// Silent consequence: unrelated text becomes a held gem that the comparator prices.
+            #[test]
+            fn gameplay_at_a_slot_frame_and_the_gap_between_slots_publish_no_gem() {
+                let mut gameplay = hovered_font_slot_one();
+                gameplay.image = image::load_from_memory(include_bytes!(
+                    "../../tests/fixtures/temple/screen-live-1920x1080.png"
+                )).unwrap();
+
+                for (case, frame, x, y) in [
+                    ("gameplay at slot 2 frame", gameplay, 660, 397),
+                    ("hovered Font between slots", hovered_font_slot_one(), 579, 397),
+                ] {
+                    let world = hover_world(tooltip_name);
+                    let cursor = Some((x + frame.origin.0, y + frame.origin.1));
+
+                    let outcome = dispatch_frame(&world, frame, cursor, |_| {});
+
+                    assert_eq!(outcome, DispatchOutcome::NoMatch, "{case}");
+                    assert_eq!(world.tooltip_calls.load(Ordering::SeqCst), 0, "{case}");
+                    assert!(world.commit.lock().unwrap().is_none(), "{case}: no commit");
+                    assert!(held(&world.state).is_empty(), "{case}: no held gems");
+                    assert_eq!(last(&world.state), None, "{case}: no stored read");
+                }
+            }
 
             /// Silent consequence: unrelated text becomes a plausible held gem
             /// that the comparator prices as the player's Font choice (AC-4).

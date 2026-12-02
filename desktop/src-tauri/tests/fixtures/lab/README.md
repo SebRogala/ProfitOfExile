@@ -76,6 +76,20 @@ It contains Hexblast of Contradiction's name and excludes HUD text below y 40.
 The real `lab.gem` OCR band, [0, 0, 1920, 40], contains the complete header.
 The dispatcher regression checks these pixels before its injected OCR returns the name; it does not test Windows OCR recognition.
 
+## `font-gems-kbm-1920-hovered-slot1-crop.png`
+
+Native 1920×1080 KBM capture from 2026-12-02 at 15:03 for POE-537.
+The Font window shows the tooltip for slot 1, Void Sphere of Rending.
+The lossless crop is x 288, y 138, w 680, h 536 in game coordinates.
+The dispatch test pastes it at (288, 138) on a black 1920×1080 frame.
+
+## `font-gems-kbm-1920-hovered-slot1-header.png`
+
+The tooltip name plate from the same capture, cropped losslessly above the HUD icons.
+The crop is x 578, y 0, w 837, h 36 in game coordinates.
+The test pastes it at (578, 0).
+The injected OCR engine checks these pixels in the 1920×40 band and supplies Void Sphere of Rending.
+
 ## `gem-sets.json`
 
 Names only: `{normal, transfigured, iconless}`.
