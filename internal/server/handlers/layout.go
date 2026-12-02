@@ -128,7 +128,7 @@ func UploadLayout(repo *lab.LayoutRepository, pub mercure.Publisher) http.Handle
 // PatchRoom handles PATCH /api/lab/layout/{difficulty}/room/{roomId}.
 // Updates a single room's areacode, contents, secret_passage, or the door
 // direction of each regular exit (exits, validated by lab.RelabelExits) in
-// today's layout.
+// today's layout. Secret passage marks pair and clear through lab.SetSecretPassage.
 func PatchRoom(repo *lab.LayoutRepository, pub mercure.Publisher) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		raw := chi.URLParam(r, "difficulty")
@@ -188,7 +188,7 @@ func PatchRoom(repo *lab.LayoutRepository, pub mercure.Publisher) http.HandlerFu
 					layout.Rooms[i].Contents = patch.Contents
 				}
 				if patch.SecretPassage != nil {
-					layout.Rooms[i].SecretPassage = *patch.SecretPassage
+					lab.SetSecretPassage(&layout, &layout.Rooms[i], *patch.SecretPassage)
 				}
 				found = true
 				break

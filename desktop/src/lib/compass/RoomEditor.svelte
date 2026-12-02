@@ -126,7 +126,7 @@
 				body: JSON.stringify({
 					areacode: selectedAreaCode,
 					contents: newContents,
-					secret_passage: secretPassage || null,
+					secret_passage: secretPassage,
 					...(exitsChanged && { exits: Object.fromEntries(exitDoors.map((e) => [e.direction, e.roomId])) }),
 				}),
 			});

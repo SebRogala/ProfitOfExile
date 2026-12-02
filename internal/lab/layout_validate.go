@@ -182,7 +182,40 @@ func SanitizeLayout(layout *LabLayout) {
 	}
 }
 
-func SetSecretPassage(layout *LabLayout, room *LabRoom, name string) {}
+// SetSecretPassage stores a passage mark and pairs exactly two marked rooms when
+// no C exit exists. Existing passages survive unless a stored mark is cleared;
+// clearing removes that room's outgoing and incoming C exits before pairing.
+func SetSecretPassage(layout *LabLayout, room *LabRoom, name string) {
+	if room.SecretPassage != "" && name == "" {
+		delete(room.Exits, "C")
+		for i := range layout.Rooms {
+			if target, ok := layout.Rooms[i].Exits["C"]; ok && target == room.ID {
+				delete(layout.Rooms[i].Exits, "C")
+			}
+		}
+	}
+	room.SecretPassage = name
+
+	var marked []*LabRoom
+	for i := range layout.Rooms {
+		candidate := &layout.Rooms[i]
+		if _, ok := candidate.Exits["C"]; ok {
+			return
+		}
+		if candidate.SecretPassage != "" {
+			marked = append(marked, candidate)
+		}
+	}
+	if len(marked) != 2 {
+		return
+	}
+	for i, candidate := range marked {
+		if candidate.Exits == nil {
+			candidate.Exits = make(map[string]string)
+		}
+		candidate.Exits["C"] = marked[1-i].ID
+	}
+}
 
 // RelabelExits reassigns which door direction each of a room's exits uses.
 // exits must name every target of the room's regular (non-'C') exits exactly
