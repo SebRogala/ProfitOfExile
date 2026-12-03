@@ -353,7 +353,7 @@ pub(crate) fn check(
             }
             HealAction::RebuildSuppressed(trigger) => {
                 crate::app_log(app, format!(
-                    "overlay heal: {label} follow-up found {} ({seen}) — rebuilt within the last {} min, not rebuilding again yet",
+                    "overlay heal: {label} follow-up found {} ({seen}) — rebuild suppressed after an attempt within the last {} min",
                     trigger.as_str(),
                     REBUILD_COOLDOWN.as_secs() / 60
                 ));
