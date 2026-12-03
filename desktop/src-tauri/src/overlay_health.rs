@@ -4,19 +4,17 @@
 //! The window still existed (the main-window reload's teardown found it), the
 //! lab page's JavaScript still ran (the compass logged rooms seconds before),
 //! no `show()` had failed, and an alt-tab away and back did not bring it back.
-//! A main-window reload, which rebuilds every overlay window, did. What was
-//! left is a WebView2 surface that stopped painting, or a window that lost its
-//! place above the game. Nothing logged which one, so this module measures
-//! both and repairs them the way the reload does, one window at a time.
+//! A main-window reload, which rebuilds every overlay window, did.
 //!
-//! The focus poller calls [`check`] every [`HEALTH_CHECK_TICKS`] ticks with
-//! the held game-focus flag. Each window that should be visible is read back
-//! (visible and not cloaked; still `WS_EX_TOPMOST`), and its route's
+//! The focus poller checks after a held-focus gain and every
+//! [`HEALTH_CHECK_TICKS`] ticks thereafter. Readback samples visibility,
+//! `WS_EX_TOPMOST` and actual order relative to the game. The route's
 //! heartbeat, sent by `routes/overlay/+layout.svelte` about every 10 s, says
 //! whether a `requestAnimationFrame` probe fired. [`decide`] turns that into
-//! one action per window: re-show and re-assert topmost first; rebuild through
-//! the main window's driver if the fault is still there at a later check, at
-//! most once per [`REBUILD_COOLDOWN`].
+//! one action per window: re-assert topmost first (also re-showing for
+//! visibility, style and heartbeat faults); rebuild through the main window's
+//! driver if the fault is present at a later check, at most once per
+//! [`REBUILD_COOLDOWN`].
 //!
 //! Whether WebView2 runs frames for a window this app hid is not settled by
 //! the code we depend on: Tauri's window hide is a tao `ShowWindow(SW_HIDE)`
@@ -36,19 +34,23 @@ use std::time::{Duration, Instant};
 pub(crate) const HEALTH_CHECK_TICKS: u32 = 5;
 
 #[cfg(any(test, windows))]
-#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn health_cadence(
-    _ticks_since_check: u32,
-    _gain_detected: bool,
-    _delayed_gain: bool,
+    ticks_since_check: u32,
+    gain_detected: bool,
+    delayed_gain: bool,
 ) -> (u32, bool) {
-    (0, false)
+    let elapsed = ticks_since_check + 1;
+    if !gain_detected && (delayed_gain || elapsed >= HEALTH_CHECK_TICKS) {
+        return (0, true);
+    }
+    (elapsed, false)
 }
 
 #[cfg(any(test, windows))]
-#[cfg_attr(windows, allow(dead_code))]
-fn overlay_above_game<T: PartialEq>(_order: &[T], _game: T, _overlay: T) -> Option<bool> {
-    None
+fn overlay_above_game<T: PartialEq>(order: &[T], game: T, overlay: T) -> Option<bool> {
+    let game_index = order.iter().position(|window| *window == game)?;
+    let overlay_index = order.iter().position(|window| *window == overlay)?;
+    Some(overlay_index < game_index)
 }
 
 /// How long the route waits for its `requestAnimationFrame` probe. Mirrors
@@ -68,7 +70,6 @@ const REBUILD_COOLDOWN: Duration = Duration::from_secs(10 * 60);
 pub(crate) enum Trigger {
     NotVisible,
     NotTopmost,
-    #[allow(dead_code)]
     BelowGame,
     RafStalled,
     HeartbeatMissing,
@@ -110,7 +111,7 @@ pub(crate) enum HealAction {
     Rebuild(Trigger),
     /// The fault survived its re-assert inside the cooldown. Reported once.
     RebuildSuppressed(Trigger),
-    /// The window is healthy again after a re-assert for this trigger.
+    /// Readback confirms recovery for this trigger.
     Recovered(Trigger),
 }
 
@@ -142,14 +143,18 @@ pub(crate) fn decide(
     let Some(readback) = readback.filter(|_| should_be_visible) else {
         state.visible_since = None;
         state.reasserted = None;
+        state.suppression_reported = false;
         return None;
     };
+    let pending = state.reasserted.map(|(_, trigger)| trigger);
     let verdict = if !readback.visible {
         state.visible_since = None;
         Verdict::Fault(Trigger::NotVisible)
     } else {
         let since = *state.visible_since.get_or_insert(now);
-        if !readback.topmost {
+        if readback.above_game == Some(false) {
+            Verdict::Fault(Trigger::BelowGame)
+        } else if !readback.topmost {
             Verdict::Fault(Trigger::NotTopmost)
         } else {
             let origin = state.reasserted.map_or(since, |(at, _)| at.max(since));
@@ -166,14 +171,28 @@ pub(crate) fn decide(
         }
     };
     match verdict {
+        Verdict::Healthy | Verdict::Undecided if pending == Some(Trigger::BelowGame) => {
+            if readback.above_game != Some(true) {
+                return None;
+            }
+            if let Some((at, _)) = state.reasserted.take() {
+                // Keep rejecting probes started before the raise.
+                state.visible_since = Some(state.visible_since.map_or(at, |since| since.max(at)));
+            }
+            state.suppression_reported = false;
+            Some(HealAction::Recovered(Trigger::BelowGame))
+        }
         Verdict::Undecided => None,
         Verdict::Healthy => {
             state.suppression_reported = false;
             state.reasserted.take().map(|(_, trigger)| HealAction::Recovered(trigger))
         }
         Verdict::Fault(trigger) => {
-            if state.reasserted.is_none() {
+            let changed_order_fault =
+                (pending == Some(Trigger::BelowGame)) != (trigger == Trigger::BelowGame);
+            if pending.is_none() || changed_order_fault {
                 state.reasserted = Some((now, trigger));
+                state.suppression_reported = false;
                 return Some(HealAction::Reassert(trigger));
             }
             let cooled = state
@@ -226,25 +245,29 @@ struct RebuildRequest<'a> {
     trigger: &'static str,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-fn describe(readback: Readback) -> String {
-    format!("visible={} topmost={}", readback.visible, readback.topmost)
+#[cfg(windows)]
+fn describe(readback: Option<Readback>) -> String {
+    let Some(readback) = readback else {
+        return "readback unavailable above_game=unknown".to_string();
+    };
+    let above_game = match readback.above_game {
+        Some(true) => "true",
+        Some(false) => "false",
+        None => "unknown",
+    };
+    format!("visible={} topmost={} above_game={above_game}", readback.visible, readback.topmost)
 }
 
 /// One line for a focus transition, read back a tick after the poller asked:
 /// Tauri's show/hide from this thread is queued to the event loop.
 #[cfg(windows)]
-pub(crate) fn log_transition(app: &tauri::AppHandle, focused: bool) {
-    use tauri::Manager;
-    let parts: Vec<String> = crate::focus::FOCUS_GATED_OVERLAYS
-        .iter()
-        .filter_map(|label| {
-            let win = app.get_webview_window(label)?;
-            Some(match platform::read_back(&win) {
-                Some(readback) => format!("{label}({})", describe(readback)),
-                None => format!("{label}(readback failed)"),
-            })
-        })
+fn log_transition(
+    app: &tauri::AppHandle,
+    focused: bool,
+    readbacks: impl Iterator<Item = (&'static str, Option<Readback>)>,
+) {
+    let parts: Vec<_> = readbacks
+        .map(|(label, readback)| format!("{label}({})", describe(readback)))
         .collect();
     let event = if focused { "game focused" } else { "game left" };
     crate::app_log(app, format!("overlay focus: {event} — {}", parts.join(", ")));
@@ -252,12 +275,28 @@ pub(crate) fn log_transition(app: &tauri::AppHandle, focused: bool) {
 
 /// Run one health check over every focus-gated overlay window.
 #[cfg(windows)]
-pub(crate) fn check(app: &tauri::AppHandle, game_focused: bool, states: &mut HashMap<&'static str, HealState>) {
+pub(crate) fn check(
+    app: &tauri::AppHandle,
+    game_focused: bool,
+    transition: Option<bool>,
+    states: &mut HashMap<&'static str, HealState>,
+) {
     use tauri::{Emitter, Manager};
+    let order = platform::game_order();
+    let readbacks: Vec<_> = crate::focus::FOCUS_GATED_OVERLAYS
+        .iter()
+        .map(|&label| {
+            let win = app.get_webview_window(label);
+            let readback = win.as_ref().and_then(|win| platform::read_back(win, order.as_ref()));
+            (label, win, readback)
+        })
+        .collect();
+    if let Some(focused) = transition {
+        log_transition(app, focused, readbacks.iter().map(|(label, _, readback)| (*label, *readback)));
+    }
+
     let now = Instant::now();
-    for &label in crate::focus::FOCUS_GATED_OVERLAYS {
-        let win = app.get_webview_window(label);
-        let readback = win.as_ref().and_then(platform::read_back);
+    for (label, win, readback) in readbacks {
         let should_be_visible = game_focused && !crate::overlay_hook::config_mode(label);
         let heartbeat = latest_heartbeat(label);
         let state = states.entry(label).or_default();
@@ -266,7 +305,7 @@ pub(crate) fn check(app: &tauri::AppHandle, game_focused: bool, states: &mut Has
         };
         let seen = format!(
             "{}; heartbeat {}",
-            readback.map_or("no readback".to_string(), describe),
+            describe(readback),
             match heartbeat {
                 Some(h) => format!(
                     "{} s ago, raf_ok={}, ssot ok {}",
@@ -279,22 +318,29 @@ pub(crate) fn check(app: &tauri::AppHandle, game_focused: bool, states: &mut Has
         );
         match action {
             HealAction::Reassert(trigger) => {
+                let repair = if trigger == Trigger::BelowGame {
+                    "re-asserting topmost"
+                } else {
+                    "re-showing and re-asserting topmost"
+                };
                 crate::app_log(app, format!(
-                    "overlay heal: {label} {} ({seen}) — re-showing and re-asserting topmost",
+                    "overlay heal: {label} {} ({seen}) — {repair}",
                     trigger.as_str()
                 ));
                 if let Some(win) = &win {
-                    if let Err(e) = win.show() {
-                        crate::app_log(app, format!("overlay heal: {label} show failed: {e}"));
+                    if trigger != Trigger::BelowGame {
+                        if let Err(e) = win.show() {
+                            crate::app_log(app, format!("overlay heal: {label} show failed: {e} ({seen})"));
+                        }
                     }
                     if let Err(e) = platform::reassert_topmost(win) {
-                        crate::app_log(app, format!("overlay heal: {label} topmost failed: {e}"));
+                        crate::app_log(app, format!("overlay heal: {label} topmost failed: {e} ({seen})"));
                     }
                 }
             }
             HealAction::Rebuild(trigger) => {
                 crate::app_log(app, format!(
-                    "overlay heal: {label} still {} after re-assert ({seen}) — asking the main window to rebuild it",
+                    "overlay heal: {label} follow-up found {} ({seen}) — asking the main window to rebuild it",
                     trigger.as_str()
                 ));
                 if let Some(map) = HEARTBEATS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
@@ -302,12 +348,12 @@ pub(crate) fn check(app: &tauri::AppHandle, game_focused: bool, states: &mut Has
                 }
                 let request = RebuildRequest { label, trigger: trigger.as_str() };
                 if let Err(e) = app.emit_to("main", "overlay-rebuild", request) {
-                    crate::app_log(app, format!("overlay heal: {label} rebuild request failed: {e}"));
+                    crate::app_log(app, format!("overlay heal: {label} rebuild request failed: {e} ({seen})"));
                 }
             }
             HealAction::RebuildSuppressed(trigger) => {
                 crate::app_log(app, format!(
-                    "overlay heal: {label} still {} after re-assert ({seen}) — rebuilt within the last {} min, not rebuilding again yet",
+                    "overlay heal: {label} follow-up found {} ({seen}) — rebuilt within the last {} min, not rebuilding again yet",
                     trigger.as_str(),
                     REBUILD_COOLDOWN.as_secs() / 60
                 ));
@@ -324,19 +370,39 @@ pub(crate) fn check(app: &tauri::AppHandle, game_focused: bool, states: &mut Has
 
 #[cfg(windows)]
 mod platform {
-    use super::Readback;
-    use windows::Win32::Foundation::HWND;
+    use super::{overlay_above_game, Readback};
+    use windows::core::w;
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongW, IsWindowVisible, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_ASYNCWINDOWPOS,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
+        EnumWindows, FindWindowW, GetWindowLongW, IsWindowVisible, SetWindowPos, GWL_EXSTYLE,
+        HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
     };
 
     fn hwnd_of(win: &tauri::WebviewWindow) -> Option<HWND> {
         win.hwnd().ok().map(|h| HWND(h.0 as *mut _))
     }
 
-    pub(super) fn read_back(win: &tauri::WebviewWindow) -> Option<Readback> {
+    pub(super) fn game_order() -> Option<(HWND, Vec<HWND>)> {
+        unsafe extern "system" fn collect_window(hwnd: HWND, data: LPARAM) -> BOOL {
+            // EnumWindows calls back synchronously with the live vector below.
+            unsafe { &mut *(data.0 as *mut Vec<HWND>) }.push(hwnd);
+            BOOL(1)
+        }
+
+        let game = unsafe { FindWindowW(w!("POEWindowClass"), None) }.ok()?;
+        let mut order = Vec::new();
+        unsafe {
+            EnumWindows(Some(collect_window), LPARAM(&mut order as *mut Vec<HWND> as isize))
+        }
+        .ok()?;
+        Some((game, order))
+    }
+
+    pub(super) fn read_back(
+        win: &tauri::WebviewWindow,
+        order: Option<&(HWND, Vec<HWND>)>,
+    ) -> Option<Readback> {
         let hwnd = hwnd_of(win)?;
         unsafe {
             let mut cloaked: u32 = 0;
@@ -349,7 +415,11 @@ mod platform {
             .is_ok()
                 && cloaked != 0;
             let topmost = GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as i32 != 0;
-            Some(Readback { visible: IsWindowVisible(hwnd).as_bool() && !cloaked, topmost, above_game: None })
+            Some(Readback {
+                visible: IsWindowVisible(hwnd).as_bool() && !cloaked,
+                topmost,
+                above_game: order.and_then(|(game, order)| overlay_above_game(order, *game, hwnd)),
+            })
         }
     }
 

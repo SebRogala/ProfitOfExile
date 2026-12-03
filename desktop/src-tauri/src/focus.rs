@@ -165,19 +165,6 @@ pub(crate) fn spawn_focus_poller(app: AppHandle) {
 
             #[cfg(windows)]
             {
-                // A tick after the last transition and before this tick's own:
-                // show/hide from this thread is queued to the event loop.
-                if let Some(focused) = transition_readback.take() {
-                    crate::overlay_health::log_transition(&app, focused);
-                }
-                health_tick = health_tick.wrapping_add(1);
-                if health_tick % crate::overlay_health::HEALTH_CHECK_TICKS == 0 {
-                    crate::overlay_health::check(&app, was_focused, &mut heal_states);
-                }
-            }
-
-            #[cfg(windows)]
-            {
                 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
                 // The HWND comes out WITH the verdict (POE-237). The game's
@@ -220,6 +207,26 @@ pub(crate) fn spawn_focus_poller(app: AppHandle) {
                 };
 
                 let is_focused = matches!(focus_state, FocusState::Game);
+
+                // Show/hide is queued to the event loop. Sample the previous
+                // transition before another transition queues its own changes.
+                let transition = transition_readback.take();
+                let (next_tick, check_due) = crate::overlay_health::health_cadence(
+                    health_tick,
+                    is_focused && !was_focused,
+                    transition == Some(true),
+                );
+                health_tick = next_tick;
+                if check_due || transition.is_some() {
+                    let held_focus =
+                        is_focused || (was_focused && matches!(focus_state, FocusState::OwnWindow));
+                    crate::overlay_health::check(
+                        &app,
+                        held_focus && transition != Some(false),
+                        transition,
+                        &mut heal_states,
+                    );
+                }
 
                 // Resolve the monitor before the client on focus entry, then
                 // let changed client geometry refresh it during focused polls.

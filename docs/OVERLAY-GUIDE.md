@@ -1074,18 +1074,33 @@ runtime failure mode:
   (desktop M1, 2026-11-12).
 
 - 2026-11-29: every lab overlay stopped showing mid-run while its window
-  existed, its page's JavaScript ran and no `show()` failed; an alt-tab out and
-  back did not restore it, a main-window reload (which rebuilds every overlay)
-  did. The cause, a WebView2 surface that stopped painting or a lost topmost
-  place, is not yet known. `src-tauri/src/overlay_health.rs` measures both
-  every 5 s while the game is focused (read-back of visible/uncloaked and
-  `WS_EX_TOPMOST`, plus a one-frame `requestAnimationFrame` probe the route
-  reports every 10 s), re-shows and re-asserts topmost first, then asks the
-  main window to rebuild that one window (at most once per 10 min), logging
-  each step as `overlay heal:`. Focus transitions log a read-back line as
-  `overlay focus:`. A probe counts only if it ran while the window was seen
-  visible: Tauri's window hide never sets the WebView2 controller's
-  `IsVisible`, so whether a hidden overlay runs frames is not settled.
+  existed, its page's JavaScript ran and no `show()` failed. An alt-tab out
+  and back left it blank. A main-window reload rebuilt the overlays and
+  restored them. The available logs left both rendering and window order
+  as possible explanations.
+
+- 2026-12-03 (POE-532, Operator observation): all five overlays were visible,
+  full-screen and had `WS_EX_TOPMOST`. `EnumWindows` placed them below the
+  focused game. A nonactivating `HWND_TOPMOST` call raised each overlay and
+  restored it on screen. The order held at the last check about 20 s later.
+  What moved the overlays below the game remains unknown.
+
+- `src-tauri/src/overlay_health.rs` samples visibility, `WS_EX_TOPMOST` and
+  window order for all five overlays. It logs the sampled `above_game` value
+  as `true`, `false` or `unknown` in `overlay focus:` and `overlay heal:` lines.
+  One poll after held focus gains, it logs the sample before issuing any
+  repair. That puts the first repair request within two nominal seconds of
+  gaining focus. Returning from our own window keeps held focus and uses the
+  next five-tick check.
+
+- A visible overlay below the game gets a nonactivating topmost re-assert.
+  Visibility, style and heartbeat faults also re-show the window. A later
+  check can request a rebuild through the main window, at most once per
+  overlay every 10 min. Unknown order leaves an order repair pending unless
+  a separate fault takes over. The route reports a `requestAnimationFrame`
+  probe about every 10 s. The heal only judges probes started after it saw
+  the window visible or requested a re-assert. Tauri's window hide leaves
+  the WebView2 controller's `IsVisible` untouched.
 
 Do not delete these observations merely because a future code path appears
 simpler; reproduce the Windows behavior first or supersede them with a dated
