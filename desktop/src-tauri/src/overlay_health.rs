@@ -35,6 +35,22 @@ use std::time::{Duration, Instant};
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) const HEALTH_CHECK_TICKS: u32 = 5;
 
+#[cfg(any(test, windows))]
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn health_cadence(
+    _ticks_since_check: u32,
+    _gain_detected: bool,
+    _delayed_gain: bool,
+) -> (u32, bool) {
+    (0, false)
+}
+
+#[cfg(any(test, windows))]
+#[cfg_attr(windows, allow(dead_code))]
+fn overlay_above_game<T: PartialEq>(_order: &[T], _game: T, _overlay: T) -> Option<bool> {
+    None
+}
+
 /// How long the route waits for its `requestAnimationFrame` probe. Mirrors
 /// `RAF_PROBE_TIMEOUT_MS` in `lib/overlay/overlay-heartbeat.ts`.
 const RAF_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -52,6 +68,8 @@ const REBUILD_COOLDOWN: Duration = Duration::from_secs(10 * 60);
 pub(crate) enum Trigger {
     NotVisible,
     NotTopmost,
+    #[allow(dead_code)]
+    BelowGame,
     RafStalled,
     HeartbeatMissing,
 }
@@ -62,6 +80,7 @@ impl Trigger {
         match self {
             Trigger::NotVisible => "not visible",
             Trigger::NotTopmost => "not topmost",
+            Trigger::BelowGame => "below the game",
             Trigger::RafStalled => "animation frame stalled",
             Trigger::HeartbeatMissing => "heartbeat missing",
         }
@@ -73,6 +92,7 @@ pub(crate) struct Readback {
     /// `IsWindowVisible` and not DWM-cloaked.
     pub visible: bool,
     pub topmost: bool,
+    pub above_game: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -329,7 +349,7 @@ mod platform {
             .is_ok()
                 && cloaked != 0;
             let topmost = GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as i32 != 0;
-            Some(Readback { visible: IsWindowVisible(hwnd).as_bool() && !cloaked, topmost })
+            Some(Readback { visible: IsWindowVisible(hwnd).as_bool() && !cloaked, topmost, above_game: None })
         }
     }
 
@@ -355,7 +375,8 @@ mod platform {
 mod tests {
     use super::*;
 
-    const SHOWN: Readback = Readback { visible: true, topmost: true };
+    const SHOWN: Readback = Readback { visible: true, topmost: true, above_game: None };
+    const BELOW: Readback = Readback { above_game: Some(false), ..SHOWN };
 
     fn beat(received: Instant, raf_ok: bool) -> Option<Heartbeat> {
         Some(Heartbeat { received, raf_ok, ssot_age_ms: Some(1_000) })
@@ -365,8 +386,125 @@ mod tests {
         Duration::from_secs(n)
     }
 
+    mod keep_regression {
+        use super::*;
+
+        #[test]
+        fn topmost_overlay_below_game_requires_its_own_raise_before_rebuild() {
+            let t0 = Instant::now();
+            let mut state = HealState::default();
+            assert_eq!(
+                decide(&mut state, t0, true, Some(BELOW), None),
+                Some(HealAction::Reassert(Trigger::BelowGame))
+            );
+            assert_eq!(
+                decide(&mut state, t0 + secs(5), true, Some(BELOW), None),
+                Some(HealAction::Rebuild(Trigger::BelowGame))
+            );
+
+            let mut state = HealState::default();
+            let above = Readback { above_game: Some(true), ..SHOWN };
+            assert_eq!(
+                decide(&mut state, t0, true, Some(BELOW), None),
+                Some(HealAction::Reassert(Trigger::BelowGame))
+            );
+            assert_eq!(
+                decide(&mut state, t0 + secs(5), true, Some(above), None),
+                Some(HealAction::Recovered(Trigger::BelowGame))
+            );
+            assert_eq!(
+                decide(&mut state, t0 + secs(10), true, Some(BELOW), None),
+                Some(HealAction::Reassert(Trigger::BelowGame))
+            );
+        }
+    }
+
     mod keep_critical {
         use super::*;
+
+        /// Silent: missing order evidence can falsely settle a repair or let
+        /// another fault escalate before its own repair has run.
+        #[test]
+        fn unknown_order_does_not_confirm_or_escalate_an_order_repair() {
+            let t0 = Instant::now();
+            let mut state = HealState::default();
+            assert_eq!(decide(&mut state, t0, true, Some(SHOWN), None), None);
+            assert_eq!(
+                decide(&mut state, t0 + secs(5), true, Some(BELOW), None),
+                Some(HealAction::Reassert(Trigger::BelowGame))
+            );
+            assert_eq!(
+                decide(&mut state, t0 + secs(10), true, Some(SHOWN), beat(t0 + secs(9), true)),
+                None
+            );
+            assert_eq!(
+                decide(&mut state, t0 + secs(15), true, Some(BELOW), None),
+                Some(HealAction::Rebuild(Trigger::BelowGame))
+            );
+
+            let mut state = HealState::default();
+            let hidden = Readback { visible: false, ..SHOWN };
+            assert_eq!(
+                decide(&mut state, t0, true, Some(BELOW), None),
+                Some(HealAction::Reassert(Trigger::BelowGame))
+            );
+            assert_eq!(
+                decide(&mut state, t0 + secs(5), true, Some(hidden), None),
+                Some(HealAction::Reassert(Trigger::NotVisible))
+            );
+            assert_eq!(
+                decide(&mut state, t0 + secs(10), true, Some(BELOW), None),
+                Some(HealAction::Reassert(Trigger::BelowGame))
+            );
+            assert_eq!(
+                decide(&mut state, t0 + secs(15), true, Some(BELOW), None),
+                Some(HealAction::Rebuild(Trigger::BelowGame))
+            );
+        }
+
+        /// Rebuilding in config mode can discard an unsaved arrangement.
+        #[test]
+        fn ineligible_overlay_below_game_is_left_alone() {
+            let t0 = Instant::now();
+            let mut state = HealState::default();
+            assert_eq!(decide(&mut state, t0, false, Some(BELOW), None), None);
+            assert_eq!(decide(&mut state, t0 + secs(5), false, Some(BELOW), None), None);
+        }
+
+        /// Silent: a reversed order or an absent handle can authorize an incorrect repair.
+        #[test]
+        fn overlay_order_requires_both_windows_in_the_top_to_bottom_sample() {
+            const GAME: u32 = 1;
+            const OVERLAY: u32 = 2;
+            for (order, expected) in [
+                (&[OVERLAY, GAME][..], Some(true)),
+                (&[GAME, OVERLAY][..], Some(false)),
+                (&[GAME][..], None),
+                (&[OVERLAY][..], None),
+            ] {
+                assert_eq!(overlay_above_game(order, GAME, OVERLAY), expected, "order {order:?}");
+            }
+        }
+
+        /// Silent: an early or duplicate check can escalate before the queued repair lands.
+        #[test]
+        fn delayed_focus_gain_check_restarts_the_periodic_interval() {
+            let (ticks, check) = health_cadence(4, true, false);
+            assert!(!check, "a due check must wait for the focus show");
+            let (mut ticks, check) = health_cadence(ticks, false, true);
+            assert!(check, "the delayed gain consumes the due check");
+
+            for elapsed in 1..=5 {
+                let (next_ticks, check) = health_cadence(ticks, false, false);
+                assert_eq!(check, elapsed == 5, "tick {elapsed} after the shared check");
+                ticks = next_ticks;
+            }
+
+            let (ticks, check) = health_cadence(0, true, false);
+            assert!(!check, "a gain does not check before the show");
+            let (_, check) = health_cadence(ticks, false, true);
+            assert!(check, "the delayed gain also checks ahead of the periodic deadline");
+        }
 
         /// Silent: the 2026-11-29 lab overlays stayed blank with nothing
         /// logged. A window whose probe fires needs nothing; once the probe
@@ -396,7 +534,7 @@ mod tests {
         fn a_window_that_lost_topmost_recovers_after_its_reassert() {
             let t0 = Instant::now();
             let mut state = HealState::default();
-            let lost = Readback { visible: true, topmost: false };
+            let lost = Readback { visible: true, topmost: false, above_game: None };
             assert_eq!(
                 decide(&mut state, t0, true, Some(lost), None),
                 Some(HealAction::Reassert(Trigger::NotTopmost))
@@ -413,7 +551,7 @@ mod tests {
         fn no_action_while_the_game_is_unfocused() {
             let t0 = Instant::now();
             let mut state = HealState::default();
-            let hidden = Readback { visible: false, topmost: true };
+            let hidden = Readback { visible: false, topmost: true, above_game: None };
             assert_eq!(decide(&mut state, t0, false, Some(hidden), beat(t0, false)), None);
             assert_eq!(decide(&mut state, t0 + secs(60), false, Some(SHOWN), beat(t0 + secs(59), false)), None);
         }
@@ -450,7 +588,7 @@ mod tests {
         fn rebuilds_are_rate_limited_per_window() {
             let t0 = Instant::now();
             let mut state = HealState::default();
-            let hidden = Readback { visible: false, topmost: true };
+            let hidden = Readback { visible: false, topmost: true, above_game: None };
             let mut actions = Vec::new();
             for i in 0..8 {
                 actions.push(decide(&mut state, t0 + secs(5 * i), true, Some(hidden), None));
