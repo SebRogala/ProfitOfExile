@@ -201,7 +201,8 @@ export function loadLayout(state: NavState, layout: LabLayout): NavState {
 	//   `should route through key room on zig-zag layouts ...` guards this.)
 	const lockedDoors = deriveLockedDoors(layout.rooms, adjacency, roomById);
 	const oldLayout = state.layout;
-	const sameLayout = oldLayout?.date === layout.date && oldLayout.difficulty === layout.difficulty;
+	const sameLayout =
+		oldLayout !== null && oldLayout.date === layout.date && oldLayout.difficulty === layout.difficulty;
 	const anchor =
 		sameLayout && (state.currentRoom !== null || state.inLab) ? getReplanAnchor(state) : undefined;
 	const keepProgress = anchor !== undefined && roomById.has(anchor);
