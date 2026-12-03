@@ -200,15 +200,23 @@ export function loadLayout(state: NavState, layout: LabLayout): NavState {
 	//   path that waltzes through the door without picking up the key. The test
 	//   `should route through key room on zig-zag layouts ...` guards this.)
 	const lockedDoors = deriveLockedDoors(layout.rooms, adjacency, roomById);
+	const oldLayout = state.layout;
+	const sameLayout = oldLayout?.date === layout.date && oldLayout.difficulty === layout.difficulty;
+	const anchor =
+		sameLayout && (state.currentRoom !== null || state.inLab) ? getReplanAnchor(state) : undefined;
+	const keepProgress = anchor !== undefined && roomById.has(anchor);
 
 	const newState: NavState = {
 		...state,
 		layout,
+		currentRoom: keepProgress ? state.currentRoom : null,
+		previousRoom: keepProgress ? state.previousRoom : null,
+		possibleRooms: keepProgress ? state.possibleRooms : new Set(),
 		roomById,
 		adjacency,
 		sections,
 		lockedDoors,
-		goldenKeys: 0,
+		goldenKeys: keepProgress ? state.goldenKeys : 0,
 		portalRooms: new Set(),
 		exitDirections: deriveExitDirections(layout.rooms, sectionFirstRooms),
 	};
@@ -219,7 +227,21 @@ export function loadLayout(state: NavState, layout: LabLayout): NavState {
 	// (PlannerPage.svelte) does not, and renders a wrong route until the
 	// strategy dropdown is touched.
 	newState.targetRooms = getTargetRooms(newState, state.strategy);
-	newState.plannedRoute = computeRoute(newState, state.strategy);
+	if (keepProgress && oldLayout) {
+		const spentLocks = deriveLockedDoors(oldLayout.rooms, state.adjacency, state.roomById)
+			.filter(([a, b]) => !state.lockedDoors.some(([x, y]) => a === x && b === y));
+		newState.lockedDoors = lockedDoors.filter(
+			([a, b]) => !spentLocks.some(([x, y]) => a === x && b === y),
+		);
+		const oldTargets = getTargetRooms(state, state.strategy);
+		newState.targetRooms = newState.targetRooms.filter(
+			(id) =>
+				id !== state.currentRoom && (!oldTargets.includes(id) || state.targetRooms.includes(id)),
+		);
+	}
+	newState.plannedRoute = keepProgress
+		? computeRouteFrom(newState, anchor, state.strategy)
+		: computeRoute(newState, state.strategy);
 
 	return newState;
 }
@@ -460,11 +482,12 @@ export function handleNavEvent(state: NavState, event: NavEvent): NavState {
 
 			let candidates: string[];
 
-			// Priority 1: if following planned route and next room matches
+			// Priority 1: prefer the next planned room if it matches and is adjacent
 			if (
 				state.currentRoom &&
 				state.plannedRoute.length >= 2 &&
-				matchingRooms.includes(state.plannedRoute[1])
+				matchingRooms.includes(state.plannedRoute[1]) &&
+				state.adjacency.get(state.currentRoom)?.includes(state.plannedRoute[1])
 			) {
 				candidates = [state.plannedRoute[1]];
 			}
@@ -702,7 +725,7 @@ function computeRouteFrom(state: NavState, fromRoom: string, strategy: RouteStra
 	// `roomIds` excludes trials, so a player standing IN a trial room matches no
 	// section. Left to fall back to section 0, that routed them from the trial
 	// they had just beaten all the way back to an earlier section's start and in
-	// through the SAME trial again — and because RoomChanged trusts
+	// through the SAME trial again — and because RoomChanged trusted
 	// plannedRoute[1] first, the next room they walked into was then
 	// misidentified. Beating Izaro puts the player at the START of the next
 	// section, so match the trial as an end room and continue past it.
@@ -1377,7 +1400,7 @@ export function setStrategy(state: NavState, strategy: RouteStrategy): NavState 
 }
 
 /**
- * Where a re-plan starts when the player's position is not confirmed.
+ * Where a re-plan starts during a run, including when position is lost.
  *
  * Tracked position first, then the head of the route we already had. Falling
  * straight back to the lab entrance is wrong mid-run: RoomChanged re-acquires a
@@ -1392,7 +1415,11 @@ export function setStrategy(state: NavState, strategy: RouteStrategy): NavState 
  * the entrance-anchored route, so its head IS `rooms[0]` and this reduces to the
  * plain re-plan.
  */
+function getReplanAnchor(state: NavState): string | undefined {
+	return state.currentRoom ?? state.plannedRoute[0];
+}
+
 function replanFrom(newState: NavState, state: NavState, strategy: RouteStrategy): string[] {
-	const anchor = state.currentRoom ?? state.plannedRoute[0];
+	const anchor = getReplanAnchor(state);
 	return anchor ? computeRouteFrom(newState, anchor, strategy) : computeRoute(newState, strategy);
 }
