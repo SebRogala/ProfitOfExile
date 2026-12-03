@@ -168,7 +168,7 @@ describe('normalized exits at layout load', () => {
 			}
 		}
 		// Every fixture room that upstream gives a preset; none has more exits than doors.
-		expect(checkedRooms).toBe(46);
+		expect(checkedRooms).toBe(59);
 	});
 });
 

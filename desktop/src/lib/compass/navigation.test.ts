@@ -20,6 +20,7 @@ import cruel20260801 from './__fixtures__/poelab-prod-2026-08-01-cruel.json';
 import uber20260802 from './__fixtures__/poelab-prod-2026-08-02-uber.json';
 import merciless20180109 from './__fixtures__/poelab-2018-01-09-merciless.json';
 import uber20260728 from './__fixtures__/poelab-prod-2026-07-28-uber.json';
+import uber20261203 from './__fixtures__/poelab-prod-2026-12-03-uber.json';
 import { getPresetByAreaCode, resolvePreset } from './room-presets';
 
 /** Graph door markers of a layout, from its normalized connections. */
@@ -83,6 +84,73 @@ describe('editor secret passage routing', () => {
 		};
 		const reloaded = loadLayout(loaded, paired);
 		expect(reloaded.plannedRoute).toEqual(['5', '6', '8', '9', '10']);
+	});
+});
+
+describe('Reload during the December 3 Uber run', () => {
+	const layout = uber20261203 as LabLayout;
+
+	function walkToRoom12(): NavState {
+		return processEvents(layout, [
+			{ type: 'PlazaEntered' },
+			{ type: 'RoomChanged', name: 'Estate Walkways' },
+			{ type: 'RoomChanged', name: 'Basilica Halls' },
+			{ type: 'RoomChanged', name: "Aspirant's Trial" },
+			{ type: 'RoomChanged', name: 'Domain Path' },
+			{ type: 'RoomChanged', name: 'Sanitorium Atrium' },
+			{ type: 'RoomChanged', name: "Aspirant's Trial" },
+			{ type: 'RoomChanged', name: 'Sepulchre Passage' },
+			{ type: 'RoomChanged', name: 'Sanitorium Halls' },
+		], 'darkshrines-on-route');
+	}
+
+	it('keep:regression continues the Uber route from room 12 across a same-layout reload', () => {
+		const inRoom12 = walkToRoom12();
+		expect(inRoom12.currentRoom, 'arrange: expected to reach room 12').toBe('12');
+
+		const reloaded = loadLayout(inRoom12, { ...layout });
+		expect(reloaded.currentRoom).toBe('12');
+		expect(reloaded.plannedRoute).toEqual(['12', '14', '16']);
+
+		const onward = handleNavEvent(reloaded, { type: 'RoomChanged', name: 'Basilica Halls' });
+		expect(onward.currentRoom).toBe('14');
+		expect(onward.plannedRoute).toEqual(['14', '16']);
+	});
+
+	it('keep:critical picks the adjacent Basilica Halls so a stale route cannot send the player to an earlier section', () => {
+		const inRoom12 = walkToRoom12();
+		expect(inRoom12.currentRoom, 'arrange: expected to reach room 12').toBe('12');
+
+		const onward = handleNavEvent({ ...inRoom12, plannedRoute: ['1', '3'] }, {
+			type: 'RoomChanged',
+			name: 'Basilica Halls',
+		});
+		expect(onward.currentRoom).toBe('14');
+	});
+
+	it('keep:critical drops the position when neither Basilica Halls is adjacent so the route cannot restart from the wrong section', () => {
+		const inRoom11 = handleNavEvent(walkToRoom12(), { type: 'RoomChanged', name: 'Sepulchre Passage' });
+		expect(inRoom11.currentRoom, 'arrange: expected to return to room 11').toBe('11');
+
+		const lost = handleNavEvent({ ...inRoom11, plannedRoute: ['1', '3'] }, {
+			type: 'RoomChanged',
+			name: 'Basilica Halls',
+		});
+		expect(lost.currentRoom).toBeNull();
+	});
+
+	it('keep:critical clears yesterday’s position on a different date so the new layout starts at the entrance', () => {
+		const inRoom12 = walkToRoom12();
+		expect(inRoom12.currentRoom, 'arrange: expected to reach room 12').toBe('12');
+
+		const nextDay = { ...layout, date: '2026-12-04' };
+		const reloaded = loadLayout(inRoom12, nextDay);
+		expect(reloaded).toMatchObject({
+			currentRoom: null,
+			previousRoom: null,
+			possibleRooms: new Set<string>(),
+			plannedRoute: loadLayout(createNavState(), nextDay).plannedRoute,
+		});
 	});
 });
 
@@ -486,6 +554,22 @@ describe('Golden door routing', () => {
 		expect(state.plannedRoute).toEqual(['door', 'trial']);
 	});
 
+	it('keep:critical keeps the golden door open on reload so the route does not send the player for a spent key', () => {
+		const atDoor = processEvents(twoLockedExitsLayout, [
+			{ type: 'PlazaEntered' },
+			{ type: 'RoomChanged', name: 'Estate Walkways' },
+			{ type: 'RoomChanged', name: 'Mansion Atrium' },
+			{ type: 'RoomChanged', name: 'Basilica Annex' },
+			{ type: 'RoomChanged', name: 'Mansion Atrium' },
+			{ type: 'RoomChanged', name: 'Sepulchre Path' },
+			{ type: 'RoomChanged', name: 'Mansion Atrium' },
+		]);
+		expect(atDoor.plannedRoute, 'arrange: expected an open route through the door').toEqual(['door', 'trial']);
+
+		const reloaded = loadLayout(atDoor, { ...twoLockedExitsLayout });
+		expect(reloaded.plannedRoute).toEqual(['door', 'trial']);
+	});
+
 	// Only ONE of a door room's exits is really the door, so walking one of them
 	// without a key proves that exit was not it. The crossing narrows the
 	// candidate set; it must not empty it. Clearing all of them here sent
@@ -658,6 +742,19 @@ describe('Route strategy', () => {
 		let state = loadLayout(createNavState(), darkshrineDetourLayout);
 		state = setStrategy(state, 'darkshrines');
 		expect(state.plannedRoute).toEqual(['r1', 'r2', 'trial']);
+	});
+
+	it('keep:critical omits a visited shrine on reload so the route does not send the player back to it', () => {
+		const pastShrine = processEvents(darkshrineDetourLayout, [
+			{ type: 'PlazaEntered' },
+			{ type: 'RoomChanged', name: 'Estate Walkways' },
+			{ type: 'RoomChanged', name: 'Domain Crossing' },
+			{ type: 'RoomChanged', name: 'Estate Walkways' },
+		], 'darkshrines');
+		expect(pastShrine.plannedRoute, 'arrange: expected to have finished the shrine detour').toEqual(['r1', 'trial']);
+
+		const reloaded = loadLayout(pastShrine, { ...darkshrineDetourLayout });
+		expect(reloaded.plannedRoute).toEqual(['r1', 'trial']);
 	});
 
 	// Two branches of EQUAL cost (Estate Path and Estate Passage both cost 11),
