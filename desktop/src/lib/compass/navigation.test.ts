@@ -88,7 +88,7 @@ describe('editor secret passage routing', () => {
 });
 
 describe('Reload during the December 3 Uber run', () => {
-	const layout = uber20261203 as LabLayout;
+	const layout = uber20261203 as unknown as LabLayout;
 
 	function walkToRoom12(): NavState {
 		return processEvents(layout, [
