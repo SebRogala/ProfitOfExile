@@ -59,9 +59,11 @@ pub(crate) fn probe(frame: &Capture, lab: &LabPlacements) -> Option<GemPanelEvid
 }
 
 /// A hovered gem's tooltip covers the right of the title and the KBM CONFIRM.
-/// Over slots 2 and 3 their left parts, measured on a hovered 1080p KBM frame,
-/// still match; over slot 1 too little of them shows, but the popup's left
-/// border stays in view. The caller gates this on an armed gem context and a cursor over a slot frame.
+/// Over slot 2 their left parts, measured on a hovered 1080p KBM frame, still
+/// match. Over slot 1, measured on a hovered 1080p KBM frame, too little of them
+/// shows, so the popup's left border decides. Slot 3 was checked on composed
+/// pixels and a live log only, with no hovered frame.
+/// The caller gates this on an armed gem context and a cursor over a slot frame.
 pub(crate) fn probe_hovered(frame: &Capture, lab: &LabPlacements) -> Option<GemPanelEvidence> {
     probe_with(frame, lab, Templates::HoveredLeft).or_else(|| popup_border(frame, lab))
 }
@@ -79,9 +81,10 @@ fn slot_pitch_scale(lab: &LabPlacements) -> Option<(f32, f32)> {
 /// 50.14 (hovered slot 1: 50.14), the highest real negative 3.67 (temple).
 const POPUP_BORDER_MIN: f32 = 16.0;
 
-/// The gold left end of the gem popup's frame. The sampled columns end left of
-/// slot 1's hover area, so a tooltip or cursor drawn rightwards from any slot
-/// leaves them visible.
+/// The gold left end of the gem popup's frame. At 1080p the sampled columns end
+/// left of slot 1's hover area, so a tooltip or cursor drawn rightwards from any
+/// slot leaves them visible. At some other placements the last column overlaps
+/// that area by 1-2 px.
 fn popup_border(frame: &Capture, lab: &LabPlacements) -> Option<GemPanelEvidence> {
     let (_, scale) = slot_pitch_scale(lab)?;
     let slot = lab.gem_slots[1];

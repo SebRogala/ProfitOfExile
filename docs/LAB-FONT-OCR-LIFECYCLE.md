@@ -25,9 +25,11 @@ disarm their contexts. When the font reader is armed, the router tries the gem
 picker reader first and then the font reader, both before client recency; the
 font reader wins only when no picker matches and its existing OCR parses an
 active options panel. The gem probe matches the title plate plus lit CONFIRM
-without OCR. A selected gem read may
-prepare a missing context under the existing lifecycle fence; losing probes
-create no context. There is no lab capture loop.
+without OCR. With the gem context armed, a readable tooltip band and the press
+cursor on a slot frame, it also accepts the left parts of both or the popup's
+left border (`panel_probe::probe_hovered`). A selected gem read may prepare a
+missing context under the existing lifecycle fence; losing probes create no
+context. There is no lab capture loop.
 
 `lab_scan::LabScanState` holds the state: `read_token_seq` (the one token
 issuer, never reset), `font_context` and `gem_context` (the armed tokens, 0 =
@@ -94,13 +96,15 @@ The selected frame follows the POE-397 icon/tooltip flow:
    both sets (`lab::gem_icons`). The set with the lower joint score (the sum of
    the three slots' best RMSE) is chosen; a frame never mixes sets
    ([Game facts](GAME-FACTS.md#gem-choice-screen)).
-2. **Icon-fit gate.** Panel presence is the probe's (title plus lit CONFIRM).
-   Above `ICON_FIT_JOINT_RMSE_MAX` (85, provisional, its measurements in its
-   doc comment) a frame judged on a complete reference population has icons
-   that do not fit the references (for example a gem with no reference art):
-   each slot's best candidate is logged and every slot is flagged unfit. An
-   unfit slot is never held and keeps any earlier read of that slot in the
-   same context, and the hover read below still runs. With Dev Tools → "Gem
+2. **Icon-fit gate.** Panel presence is the probe's
+   ([Reader ownership](#reader-ownership)). The gate is per slot:
+   `ICON_FIT_SLOT_RMSE_MAX` (value and measurements in its doc comment). When
+   any slot's best reference is above it, a frame judged on a complete
+   reference population has icons that do not fit the references (for example
+   a gem with no reference art): each slot's best candidate is logged and all
+   three slots are flagged unfit. An unfit slot is never held and keeps any
+   earlier read of that slot in the same context, and the hover read below
+   still runs. With Dev Tools → "Gem
    band dump" on, the frame and slot crops of the last 8 such presses are
    kept as `lab-debug/gem-gate-N-frame.png` and `gem-gate-N-slotK.png`.
 3. **Certain or uncertain.** A slot is certain when its second-best reference
@@ -113,12 +117,13 @@ The selected frame follows the POE-397 icon/tooltip flow:
    gate is "icon evidence unavailable", with no candidates: the true gems may
    be the ones that failed. With no references loaded at all the same holds.
    Either way no icon slot is held and the hover read below still runs.
-4. **Hover.** Only when the press cursor lies on a slot, the `lab.gem` band of
-   the same frame is OCR'd (Lanczos3 2×, then bilinear when that yields no
-   candidates) and matched against the tooltip vocabulary; a match makes that
-   slot certain with the tooltip's name. A slot a tooltip resolved stays
-   resolved across later certain and uncertain icon matches; only another
-   tooltip read of that slot can replace it within the same context.
+4. **Hover.** Only when the press cursor lies on a slot's drawn frame, the
+   `lab.gem` band of the same frame is OCR'd (Lanczos3 2×, then bilinear when
+   that yields no candidates) and matched against the tooltip vocabulary; a
+   match makes that slot certain with the tooltip's name. A slot a tooltip
+   resolved stays resolved across later certain and uncertain icon matches;
+   only another tooltip read of that slot can replace it within the same
+   context.
 
 `commit_gem_read` stores the read, merged over the context's previous read, in
 `last_gem_read` and makes its held names the held gems, only while the

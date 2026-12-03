@@ -65,8 +65,9 @@ logs must keep the user aware of what the data is used for.
 - **First matching reader.** Eligible readers probe that saved frame, with the
   most recent Client.txt mechanic first, followed by the remaining readers.
   An armed font-options reader is tried first; unarmed font options have no
-  route. The gem probe requires the Divine Font title plate and lit CONFIRM,
-  without a CRAFT probe. Only the first match consumes the saved frame; losing
+  route. The gem probe's match rule is in
+  [Reader ownership](LAB-FONT-OCR-LIFECYCLE.md#reader-ownership); there is no
+  CRAFT probe. Only the first match consumes the saved frame; losing
   probes publish nothing. Module switches and lifecycle identities still gate
   selected work. Screen matches and read completion never update log recency.
   Each probe compares only its banked region, and a miss moves to the next
