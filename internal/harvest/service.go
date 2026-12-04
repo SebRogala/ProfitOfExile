@@ -20,6 +20,10 @@ const UpdatedTopic = "poe/harvest/updated"
 // newest-hour-before-window lookback that LastSeenChaos needs (D5, D7).
 const loadSpanHours = 72
 
+// tierLookbackHours bounds how far back a type untraded in loadSpanHours is
+// still tiered from: the Operator's 7-day bound, matching Desk's lookback-7d.
+const tierLookbackHours = 168
+
 // horizons are the windows every recompute prices, in the order they are
 // computed. Both are read from the same loaded rows (D2).
 var horizons = []struct {
@@ -154,10 +158,15 @@ func (s *Service) Recompute(ctx context.Context) error {
 		return fmt.Errorf("harvest service: recompute: load rows: %w", err)
 	}
 
+	older, err := s.olderTierPrices(ctx, rows, newest, from)
+	if err != nil {
+		return err
+	}
+
 	itemIDs := ItemIDs()
 	for _, hz := range horizons {
 		prices := ComputePrices(rows, newest, hz.hours, itemIDs)
-		tiers := ClassifyFamilies(tierInput(prices))
+		tiers := ClassifyFamilies(tierInput(prices, older))
 		s.cache.Set(hz.horizon, Snapshot{
 			League:    s.scope.ID(),
 			Horizon:   hz.horizon,
@@ -185,11 +194,47 @@ func (s *Service) Recompute(ctx context.Context) error {
 	return nil
 }
 
+// olderTierPrices prices, for tier placement only, each weighted type with no
+// chaos trade in the loaded rows at its newest-hour chaos VWAP within the
+// tierLookbackHours ending at newest. The older span [newest-167h, from) is
+// loaded only when such a type exists.
+func (s *Service) olderTierPrices(ctx context.Context, rows []exchange.StoredRow, newest, from time.Time) (map[string]float64, error) {
+	end := newest.Add(time.Hour)
+	var missing []string
+	for _, f := range Families() {
+		if f.Weights == nil {
+			continue
+		}
+		for _, t := range f.Weights.Types {
+			if _, ok := exchange.NewestHourVWAP(rows, t.ItemID, exchange.ChaosID, end); !ok {
+				missing = append(missing, t.ItemID)
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return nil, nil
+	}
+
+	start := newest.Add(-time.Duration(tierLookbackHours-1) * time.Hour)
+	olderRows, err := s.rows.LoadRows(ctx, s.scope, start, from)
+	if err != nil {
+		return nil, fmt.Errorf("harvest service: recompute: load tier lookback rows: %w", err)
+	}
+	out := make(map[string]float64)
+	for _, id := range missing {
+		if v, ok := exchange.NewestHourVWAP(olderRows, id, exchange.ChaosID, from); ok {
+			out[id] = v
+		}
+	}
+	return out, nil
+}
+
 // tierInput builds the per-family item prices the tiers are classified from.
 // Each weighted type is priced at its chaos value, else its last-seen chaos
-// value (D12). A type with neither is left out, so it has no tier slot yet
-// its served chaos stays null.
-func tierInput(p Prices) map[string]map[string]float64 {
+// value (D12), else its older price from olderTierPrices. A type with none of
+// these is left out, so it has no tier slot. Served prices never take the
+// older price, so such a type's served chaos stays null.
+func tierInput(p Prices, older map[string]float64) map[string]map[string]float64 {
 	out := make(map[string]map[string]float64)
 	for _, f := range Families() {
 		if f.Weights == nil {
@@ -201,6 +246,9 @@ func tierInput(p Prices) map[string]map[string]float64 {
 				continue
 			}
 			price, ok := tierPrice(ip)
+			if !ok {
+				price, ok = older[t.ItemID]
+			}
 			if !ok {
 				continue
 			}
