@@ -174,7 +174,8 @@ func TestKeepHappy_DeviceBetaPersistsChoice(t *testing.T) {
 // A cached or unchecked role can silently overwrite an operator-assigned role.
 func TestKeepCritical_DeviceBetaPreservesNonSelfManagedRoles(t *testing.T) {
 	pool := betaTestPool(t)
-	router := server.NewRouter(pool, nil, server.RouterConfig{DeviceRepo: device.NewRepository(pool)})
+	repo := device.NewRepository(pool)
+	router := server.NewRouter(pool, nil, server.RouterConfig{DeviceRepo: repo})
 	alias := "Test Device"
 	for _, role := range []string{device.RoleEditor, device.RoleAdmin, "unrecognized"} {
 		for _, beta := range []bool{false, true} {
@@ -182,6 +183,12 @@ func TestKeepCritical_DeviceBetaPreservesNonSelfManagedRoles(t *testing.T) {
 				fp := insertBetaFixture(t, pool, role, &alias)
 				w := requestBetaTestDevice(router, http.MethodPost, "/api/device/beta", fp, fmt.Sprintf(`{"beta":%t}`, beta))
 				assertBetaRefusal(t, w, http.StatusConflict, "")
+				assertStoredBetaRole(t, pool, fp, role)
+
+				_, err := repo.SetOwnBeta(context.Background(), fp, beta)
+				if !errors.Is(err, device.ErrRoleNotSelfManaged) {
+					t.Errorf("SetOwnBeta error = %v, want %v", err, device.ErrRoleNotSelfManaged)
+				}
 				assertStoredBetaRole(t, pool, fp, role)
 			})
 		}
@@ -218,7 +225,8 @@ func TestKeepCritical_DeviceBetaUsesRequestDevice(t *testing.T) {
 // Dropping a registration guard can silently grant beta to an ineligible device.
 func TestKeepCritical_DeviceBetaRefusesIneligibleDevices(t *testing.T) {
 	pool := betaTestPool(t)
-	router := server.NewRouter(pool, nil, server.RouterConfig{DeviceRepo: device.NewRepository(pool)})
+	repo := device.NewRepository(pool)
+	router := server.NewRouter(pool, nil, server.RouterConfig{DeviceRepo: repo})
 	alias, emptyAlias := "Test Device", ""
 
 	for _, tc := range []struct {
@@ -242,6 +250,10 @@ func TestKeepCritical_DeviceBetaRefusesIneligibleDevices(t *testing.T) {
 			w := requestBetaTestDevice(router, http.MethodPost, "/api/device/beta", fp, `{"beta":true}`)
 
 			assertBetaRefusal(t, w, http.StatusForbidden, "register this device first")
+			_, err := repo.SetOwnBeta(context.Background(), fp, true)
+			if !errors.Is(err, device.ErrNotRegistered) {
+				t.Errorf("SetOwnBeta error = %v, want %v", err, device.ErrNotRegistered)
+			}
 			if tc.removed {
 				var role string
 				err := pool.QueryRow(context.Background(), "SELECT role FROM devices WHERE fingerprint = $1", fp).Scan(&role)

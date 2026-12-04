@@ -337,6 +337,113 @@ func TestDeviceIdentify_SetAliasError_Returns500(t *testing.T) {
 	}
 }
 
+type mockBetaSetter func(context.Context, string, bool) (*device.Device, error)
+
+func (m mockBetaSetter) SetOwnBeta(ctx context.Context, fingerprint string, beta bool) (*device.Device, error) {
+	return m(ctx, fingerprint, beta)
+}
+
+func requestDeviceBeta(setter mockBetaSetter, cached *device.Device, body string) *httptest.ResponseRecorder {
+	upserter := &mockUpserter{
+		UpsertFn: func(_ context.Context, _, _ string) (*device.Device, error) {
+			return cached, nil
+		},
+	}
+	handler := middleware.DeviceMiddleware(upserter)(DeviceBeta(setter))
+	req := httptest.NewRequest(http.MethodPost, "/api/device/beta", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if cached != nil {
+		req.Header.Set("X-Device-ID", cached.Fingerprint)
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	return w
+}
+
+// Returning cached role or alias would show stale entitlements after a successful change.
+func TestKeepHappy_DeviceBetaReturnsStoredEntitlements(t *testing.T) {
+	fingerprint := strings.Repeat("a", 64)
+	cachedAlias, storedAlias := "Cached alias", "Stored alias"
+	for _, tc := range []struct {
+		name       string
+		beta       bool
+		cachedRole string
+		want       meResponse
+	}{
+		{"enable", true, device.RoleUser, meResponse{
+			Role: device.RoleBeta, Alias: &storedAlias, Channel: device.ChannelBeta,
+			Features: []string{device.FeatureMerc, device.FeatureExchange, device.FeatureTemple, device.FeatureBeta},
+		}},
+		{"disable", false, device.RoleBeta, meResponse{
+			Role: device.RoleUser, Alias: &storedAlias, Channel: device.ChannelStable,
+			Features: []string{device.FeatureTemple},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cached := &device.Device{Fingerprint: fingerprint, Role: tc.cachedRole, Alias: &cachedAlias}
+			setter := func(_ context.Context, fp string, beta bool) (*device.Device, error) {
+				if fp != fingerprint || beta != tc.beta {
+					t.Fatalf("SetOwnBeta(%q, %t), want (%q, %t)", fp, beta, fingerprint, tc.beta)
+				}
+				return &device.Device{Fingerprint: fp, Role: tc.want.Role, Alias: &storedAlias}, nil
+			}
+			w := requestDeviceBeta(setter, cached, fmt.Sprintf(`{"beta":%t}`, tc.beta))
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body: %s", w.Code, w.Body.String())
+			}
+			var got meResponse
+			if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
+				t.Fatalf("decode entitlements: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("entitlements = %s, want role %q, alias %q, channel %q and features %v",
+					w.Body.String(), tc.want.Role, storedAlias, tc.want.Channel, tc.want.Features)
+			}
+		})
+	}
+}
+
+// Invalid input must not opt a device out, and a retryable refusal needs its own response.
+func TestKeepHappy_DeviceBetaReturnsRefusal(t *testing.T) {
+	cached := &device.Device{Fingerprint: strings.Repeat("a", 64), Role: device.RoleBeta}
+	for _, tc := range []struct {
+		name    string
+		device  *device.Device
+		body    string
+		repoErr error
+		status  int
+		message string
+	}{
+		{"missing device", nil, `{"beta":true}`, nil, http.StatusBadRequest, "X-Device-ID header required"},
+		{"malformed JSON", cached, `{"beta":`, nil, http.StatusBadRequest, "invalid JSON body"},
+		{"missing beta", cached, `{}`, nil, http.StatusBadRequest, "invalid JSON body"},
+		{"null beta", cached, `{"beta":null}`, nil, http.StatusBadRequest, "invalid JSON body"},
+		{"non-boolean beta", cached, `{"beta":"false"}`, nil, http.StatusBadRequest, "invalid JSON body"},
+		{"unregistered", cached, `{"beta":true}`, device.ErrNotRegistered, http.StatusForbidden, "register this device first"},
+		{"eligibility changed", cached, `{"beta":true}`, device.ErrBetaStateChanged, http.StatusConflict, "device beta eligibility changed, retry the request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setter := func(_ context.Context, _ string, _ bool) (*device.Device, error) {
+				if tc.repoErr == nil {
+					t.Fatal("invalid request reached the beta write")
+				}
+				return nil, tc.repoErr
+			}
+			w := requestDeviceBeta(setter, tc.device, tc.body)
+			if w.Code != tc.status {
+				t.Fatalf("status = %d, want %d; body: %s", w.Code, tc.status, w.Body.String())
+			}
+			var got map[string]string
+			if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
+				t.Fatalf("decode refusal: %v", err)
+			}
+			if got["error"] != tc.message {
+				t.Errorf("error = %q, want %q", got["error"], tc.message)
+			}
+		})
+	}
+}
+
 // --- DeviceMe tests ---
 
 // meRouter builds a chi router with device middleware and the me endpoint,
