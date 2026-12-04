@@ -209,9 +209,11 @@ check "setup gives the lane the main checkout's art in both fixture directories"
 	test "$(art_snapshot "$lane" ! -name README.md)" = "$(art_snapshot "$p" ! -name README.md)"
 check "setup keeps the lane's own art README" \
 	test "$(cat "$lane/${art_dirs[0]}/README.md")$(cat "$lane/${art_dirs[1]}/README.md")" = lane-readmelane-readme
+for dir in "${art_dirs[@]}"; do printf lane-edited >"$lane/$dir/first.png"; done
 before=$(art_snapshot "$lane")
 in_dir "$lane" "$script" setup >/dev/null
-check "a second setup leaves the lane's art unchanged" test "$(art_snapshot "$lane")" = "$before"
+check "a second setup keeps a copied art file the lane changed since the first setup" \
+	test "$(art_snapshot "$lane")" = "$before"
 
 # keep:critical — irreversible: a lane art file overwritten by the main checkout's
 # same-named file, or removed by teardown, loses the lane's own bytes.
@@ -232,6 +234,28 @@ check "setup copies the art the lane lacks and keeps the lane's same-named file"
 	test "$(art_snapshot "$lane" ! -name README.md)" = "$expected_art"
 in_dir "$lane" "$script" teardown >/dev/null
 check "teardown leaves the lane's art files in place" \
+	test "$(art_snapshot "$lane" ! -name README.md)" = "$expected_art"
+
+# keep:critical — irreversible: setup replacing a lane symlink at an art name loses
+# its target, and setup aborting on it leaves the lane's migrations unrun.
+p="$work/art-symlink"
+fresh_project "$p" poe-543
+put_art "$p" README.md main-readme
+put_art "$p" linked.png main-linked
+put_art "$p" other.png main-other
+lane="$p/.worktrees/poe-543"
+put_art "$lane" README.md lane-readme
+for dir in "${art_dirs[@]}"; do ln -s ../missing-target.png "$lane/$dir/linked.png"; done
+rc=0
+(cd "$lane" && "$script" setup >/dev/null 2>&1) || rc=$?
+check "setup succeeds when the lane holds a dangling symlink at an art name" test "$rc" -eq 0
+check "setup leaves the lane's dangling art symlink pointing at its target" \
+	bash -c 'for d in "${@:2}"; do [[ -L $1/$d/linked.png && $(readlink "$1/$d/linked.png") == ../missing-target.png ]] || exit 1; done' \
+	_ "$lane" "${art_dirs[@]}"
+expected_art=$(for dir in "${art_dirs[@]}"; do
+	printf '%s %s/other.png\n' "$(printf main-other | sha256sum | cut -d' ' -f1)" "$dir"
+done)
+check "setup copies the other missing art beside the lane's art symlink" \
 	test "$(art_snapshot "$lane" ! -name README.md)" = "$expected_art"
 
 # keep:critical — silent: a main checkout without fetched art gives the lane none,
