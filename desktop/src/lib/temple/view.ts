@@ -106,11 +106,9 @@ export const TEMPLE_STATUS_TONE: Record<TempleStatus, TempleTone> = {
 /**
  * The statuses with a board worth drawing.
  *
- * The overlay's whole visibility rule, in one place so the window and any
- * future surface cannot disagree: `off`, `idle`, `waiting`, `panel_not_visible`
- * and `unavailable` mean there is nothing on the temple's layout panel to
- * advise about, and `error` means the last attempt produced nothing to draw —
- * the message belongs on the page, not floating over the game.
+ * The room comparator draws only in the statuses below. A missed panel or
+ * Alva's portal START line can set `panel_not_visible` and hide the comparator.
+ * Read errors are reported on the Temple page.
  */
 export const OVERLAY_VISIBLE_STATUSES: readonly TempleStatus[] = [
 	'reading',
@@ -135,10 +133,8 @@ export function overlayShowsBoard(status: TempleStatus): boolean {
  * kill callout then, the offer boxes since POE-249 — lives with the PANEL, and
  * the room widget lives with the INCURSION.
  *
- * A status is a statement about whether anything is LOOKING at the screen, and
- * that is the wrong question here: the layout panel is shut for the whole
- * incursion, which is exactly when this widget is the only surface left. So the
- * gate is the ADVICE itself, which the module clears when the incursion
+ * Alva's portal START line can set `panel_not_visible` during a read.
+ * The diamond draws from the ADVICE, which the module clears when the incursion
  * genuinely ends — a zone change, the next Alva voice line after the read, a
  * read that replaces it, or the module being switched off
  * (`temple::trigger::advice_end`, `slice::clear_advice`, `slice::force_off`).
