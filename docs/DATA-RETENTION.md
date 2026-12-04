@@ -36,6 +36,8 @@ anonymised runs; they stay in run and item totals.
 - A banned device not seen for two years keeps `fingerprint`, `banned`,
   `first_seen` and `last_seen`; `alias` and `app_version` are cleared and
   `role` is reset to `user`.
+- Deleting a device also removes its owner link. The `owners` row remains and
+  holds only an ID and creation time, with no personal data.
 
 ## Schedule
 

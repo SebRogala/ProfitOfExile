@@ -13,6 +13,10 @@ auto-registered. HTTP handling lives in `internal/server/middleware`
 (`DeviceMiddleware`) and `internal/server/handlers` (`DeviceMe`,
 `DeviceIdentify`).
 
+The nullable `devices.owner_id` link groups devices under one owner. Only
+admins may link devices. An unlinked device is its own group. Device
+authentication remains outside the scope of owner grouping.
+
 ## Published surface
 
 - `Device` — the record; attached to the request context by the middleware.
