@@ -79,8 +79,8 @@ export interface OfferBox {
 	 *  false statement about a number that is not in doubt. Null on an offer
 	 *  that resolved to no room.
 	 *
-	 *  The SOURCE of every state-dependent field on this object — `valueText`,
-	 *  `chip`, `note`, `marks` and the rows' em dash are all worded off this
+	 *  The SOURCE of every state-dependent field on this object — `chip`,
+	 *  `note`, `marks` and the rows' em dash are all worded off this
 	 *  one answer ([`offerState`]) rather than off the wire string. The markup
 	 *  does not branch on it: what a state changes is words, and the words are
 	 *  here — except the fallback box's `no price`, which the markup picks off
@@ -97,7 +97,8 @@ export interface OfferBox {
 	 *  boxed glyphs from the overlay: `G` became the muted ` · est.` on the
 	 *  header's second line, and `F` (POE-542) swaps the value slot's number
 	 *  for `no price` and suppresses that ` · est.` — so the box reads this
-	 *  array for those two choices and prints neither letter. The page and the tests still read both letters. */
+	 *  array for those two choices and prints neither letter. The component and the tests read
+	 *  the marks. */
 	marks: BoxMark[];
 	/** The dropped items and the sale, in display order, at most
 	 *  [`FULL_DRIVER_ROWS`]. */
@@ -532,7 +533,7 @@ function offerNote(state: OfferValueState, rows: OfferDriver[], content: string 
 	return null;
 }
 
-/** What the value slot prints, and whether there is a chaos number behind it. */
+/** Formats the offer's chaos total for the view model. */
 function offerValueText(value: RoomValueView): string {
 	// A fallback box keeps the rung's chaos here as data; the overlay prints
 	// `no price` in its place (POE-542).
