@@ -5,7 +5,8 @@ Last verified: 2026-12-04 (at 74067e32)
 
 ## Purpose
 
-Stores versioned, device-owned boss loot runs in `boss_loot_runs` and reads them back as paged history and drop statistics.
+Stores versioned boss loot runs in `boss_loot_runs` and reads them back as paged history and drop statistics.
+Runs belong to the recording device's owner group. An unlinked device is its own group.
 It validates the storage shape: profile keys, the counted item set, positive quantities, merge targets and paging bounds.
 It is not the loot-pool authority. It never checks whether an item can drop from a boss; the desktop's Rust side owns profiles, matching and the effective selection.
 It has no HTTP code; `internal/server/handlers` (`boss_loot.go`) maps its errors to status codes.
@@ -28,11 +29,12 @@ It has no HTTP code; `internal/server/handlers` (`boss_loot.go`) maps its errors
 
 ## Gotchas
 
-- Every write for one device and profile takes a transaction advisory lock first (`lockWrites`). `ownedMutation` reads the row, locks, then re-reads it `FOR UPDATE`; keep that order when adding a write path.
+- Every write locks the caller's device row `FOR SHARE`, then takes a transaction advisory lock per group and profile (`lockWrites`). `ownedMutation` looks up the profile before the advisory lock and reads the run `FOR UPDATE` after it.
+- Any group member can edit or delete a group run. New runs retain the fingerprint of the device that submitted them.
 - The counted set of a stored run never changes. Merge and edit reject a different set (`sameCounted`) and always persist the stored `Counted`.
 - A `new` submit whose seed and league match the latest run returns `ErrConflict`; the client must re-read and send a `merge`. Only `forceNew` appends a repeated seed.
 - An update or delete that matches no row (stale `version`) becomes `ErrConflict`, not `ErrNotFound`.
-- `StatsCumulative` counts each item's eligible runs from that run's stored counted set, not from today's profile. `NextRun` is always the requesting device's, even for collective stats.
+- `StatsCumulative` counts each item's eligible runs from that run's stored counted set. `NextRun` comes from the requesting group in both Own and Collective.
 - `ListCumulative` reads total and page in one repeatable-read, read-only transaction so they stay consistent under concurrent writes.
 - Changing a JSON field on a model type changes the desktop contract. Regenerate the goldens with the `-update` command named in `contract_test.go` and update `loot_api.rs`.
 

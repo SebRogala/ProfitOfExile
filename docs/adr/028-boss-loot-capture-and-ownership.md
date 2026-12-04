@@ -43,6 +43,8 @@ reimplement the native loot pools. The HTTP boundary requires device
 identification, which is the implemented ownership mechanism, not a claim of
 cryptographic device authentication.
 
+POE-359 amendment: boss loot ownership follows the identified device's owner group. An unlinked device is its own group. The authentication boundary above still applies.
+
 League admission, cumulative historical reads and owned historical mutations
 remain governed by [ADR-009](009-league-scoped-repository-convention.md).
 Retention remains governed by [ADR-011](011-wipe-the-outgoing-league-at-rollover-preserve-it-as-a-dump.md).

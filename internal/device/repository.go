@@ -27,6 +27,13 @@ func NewRepository(pool *pgxpool.Pool) *Repository {
 	return &Repository{pool: pool}
 }
 
+// GroupDevicesSQL selects the caller and its owner peers. Pass a SQL parameter
+// placeholder, such as "$1".
+func GroupDevicesSQL(param string) string {
+	return `SELECT ` + param + `::text UNION
+SELECT g.fingerprint FROM devices s JOIN devices g ON g.owner_id = s.owner_id WHERE s.fingerprint = ` + param
+}
+
 // Upsert inserts a new device or updates last_seen and app_version for an
 // existing one. Returns the full device record after the upsert.
 func (r *Repository) Upsert(ctx context.Context, fingerprint, appVersion string) (*Device, error) {

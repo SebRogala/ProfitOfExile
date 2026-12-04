@@ -87,13 +87,14 @@ Current routes shipped in `a5594665`:
 
 | Route | Purpose |
 | --- | --- |
-| `POST /api/boss-loot/runs` | Submit new, forceNew or versioned merge. |
-| `GET /api/boss-loot/runs` | List the identified device's cumulative profile history. |
-| `PATCH /api/boss-loot/runs/{id}` | Edit owned items using expectedVersion. |
-| `POST /api/boss-loot/runs/{id}/delete` | Delete an owned row using expectedVersion. |
-| `GET /api/boss-loot/stats` | Own or collective cumulative profile statistics. |
+| `POST /api/boss-loot/runs` | Submit a new, forceNew or versioned merge in the device's owner group. |
+| `GET /api/boss-loot/runs` | List the device's owner group history for the profile. |
+| `PATCH /api/boss-loot/runs/{id}` | Edit a group run's items using expectedVersion. |
+| `POST /api/boss-loot/runs/{id}/delete` | Delete a group run using expectedVersion. |
+| `GET /api/boss-loot/stats` | View cumulative stats for the owner group or all devices. Both scopes return the group's next run number. |
 
-All routes require device identification. Writes use the device write limiter.
+All routes require device identification. An unlinked device is its own group.
+Writes use the device write limiter.
 The server validates positive quantities within the counted set and returns
 409 for row-version or merge-target conflict. `StatsCumulative` derives each
 item's denominator from runs whose stored counted set includes that item.
