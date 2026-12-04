@@ -309,6 +309,47 @@ describe('temple keep window', () => {
 		expect(door()?.querySelector('.room')).toBeNull();
 	});
 
+	// keep:happy — POE-550 acceptance example on the rendered route
+	it('the portal line takes a kept comparator down and leaves the door diamond', async () => {
+		const readAt = Date.now();
+		const target = await render(10, '', drawable(readAt));
+		await clickKeep(target);
+		const door = () => target.querySelector<HTMLElement>('.widget[data-widget="temple.door"]');
+		const drawn = () => ({
+			room: door()?.querySelector('.room')?.textContent ?? null,
+			seals: door()?.querySelectorAll('svg.shape .seal').length ?? 0
+		});
+		const boxes = () => offersLayer(target)?.querySelectorAll('.box').length ?? 0;
+		expect(offersLayer(target)!.querySelector('.kw-keep:not([data-action])')?.textContent?.trim()).toBe('Paused');
+		expect(boxes()).toBe(2);
+		expect(drawn()).toEqual({ room: 'Chamber of Iron', seals: 2 });
+
+		// Portal START: the board goes down, the cycle opens, the advice stays.
+		vi.advanceTimersByTime(1000);
+		applySnapshot({ temple: { ...ssot.temple, status: 'panel_not_visible', waitingForPanel: true } } as unknown as SsotSnapshot);
+		await settle();
+		expect(boxes()).toBe(0);
+		expect(target.querySelector('.keepwin')).toBeNull();
+		expect(drawn()).toEqual({ room: 'Chamber of Iron', seals: 2 });
+
+		// Entry, then Alva's banter (`At last... Atzoatl.` ends the cycle).
+		for (const waitingForPanel of [true, false]) {
+			vi.advanceTimersByTime(1000);
+			applySnapshot({ temple: { ...ssot.temple, waitingForPanel } } as unknown as SsotSnapshot);
+			await settle();
+			expect(boxes()).toBe(0);
+			expect(drawn()).toEqual({ room: 'Chamber of Iron', seals: 2 });
+		}
+
+		// The next sheet read brings the comparator back, without the pin.
+		applySnapshot({ temple: drawable(Date.now()) } as unknown as SsotSnapshot);
+		await settle();
+		expect(boxes()).toBe(2);
+		vi.advanceTimersByTime(11000);
+		await settle();
+		expect(boxes()).toBe(0);
+	});
+
 	// keep:critical — a hot rect with no countdown behind it would swallow game clicks for nothing.
 	it('no timeout configured draws no keep window', async () => {
 		const target = await render(0);
