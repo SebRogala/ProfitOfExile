@@ -21,7 +21,6 @@
 		hasFeature,
 		MERC_FEATURE,
 		EXCHANGE_FEATURE,
-		TEMPLE_FEATURE,
 		BETA_FEATURE,
 		refreshEntitlements
 	} from '$lib/stores/entitlements.svelte';
@@ -74,7 +73,8 @@
 
 	/**
 	 * The feature each hidden view is gated on (POE-203). A view absent from this
-	 * map is visible to every device; the four listed here are drawn only where
+	 * map is visible to every device (Lab, Settings, Temple — POE-549); the views
+	 * listed here are drawn only where
 	 * the server granted the named feature — hiding, not securing: the code ships
 	 * in every build.
 	 *
@@ -84,7 +84,6 @@
 	 */
 	const VIEW_FEATURES: Partial<Record<View, string>> = {
 		mercenaries: MERC_FEATURE,
-		temple: TEMPLE_FEATURE,
 		'currency-exchange': EXCHANGE_FEATURE,
 		'harvest-flipping': BETA_FEATURE,
 		'chaos-div': BETA_FEATURE,
@@ -99,8 +98,6 @@
 
 	/** Gates the Mercenaries page and the verdict overlay. */
 	let mercGranted = $derived(viewGranted('mercenaries'));
-	/** Gates the Temple page and the temple overlay. */
-	let templeGranted = $derived(viewGranted('temple'));
 	/** Gates the Currency Exchange page (no overlay, no module). */
 	let exchangeGranted = $derived(viewGranted('currency-exchange'));
 	/** Gates the Harvest Flipping page (beta, POE-283; no overlay, no module). */
@@ -113,8 +110,8 @@
 	/**
 	 * The view actually on screen.
 	 *
-	 * `nav.view` restores the persisted `navView` pref, which can name a view
-	 * this device may no longer see — and does on EVERY launch of an entitled
+	 * `nav.view` restores the persisted `navView` pref, which can name a gated
+	 * view this device may no longer see — and does on EVERY launch of an entitled
 	 * device, because entitlements default to none until `/api/device/me`
 	 * answers. Falling back here rather than calling `nav.go('/')` is deliberate:
 	 * a write would persist the fallback and cost an entitled user their last
@@ -141,7 +138,7 @@
 	const moduleWindows = createModuleWindows([
 		{
 			label: TEMPLE_WINDOW_LABEL, moduleId: TEMPLE_MODULE_ID,
-			granted: () => templeGranted, enabled: () => ssot.modules[TEMPLE_MODULE_ID], debug: () => debugMode
+			granted: () => true, enabled: () => ssot.modules[TEMPLE_MODULE_ID], debug: () => debugMode
 		},
 		{
 			label: MERCENARY_WINDOW_LABEL, moduleId: MERCENARY_MODULE_ID,
@@ -370,11 +367,9 @@
 					<MercenariesPage />
 				</div>
 			{/if}
-			{#if templeGranted}
-				<div class:view-hidden={visibleView !== 'temple'}>
-					<TemplePage />
-				</div>
-			{/if}
+			<div class:view-hidden={visibleView !== 'temple'}>
+				<TemplePage />
+			</div>
 			{#if exchangeGranted}
 				<div class:view-hidden={visibleView !== 'currency-exchange'}>
 					<CurrencyExchangePage />
