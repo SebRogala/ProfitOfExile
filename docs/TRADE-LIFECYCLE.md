@@ -117,11 +117,11 @@ admission derives the field from normalized listings too, so database-warmed and
 older contributed results need no persisted field or schema change.
 
 Normal Rust and Go gem searches exclude corrupted items. Native Dedication
-searches omit that filter and request level ≥21 with exact variant quality;
+searches omit that filter and request level ≥21 with exact variant quality.
 Dedication compare rows read the cache under the variant without the trailing
-`c` and attach a result only when it has at least one listing and every listing
-is corrupted, so a server-made `corrupted:false` lookup under the same key never
-shows on a Dedication row. No builder combines these listing sets. Submitted results accept listing corruption flags
+`c`. They attach a result only when it has at least one listing and every
+listing is corrupted. This excludes server-made `corrupted:false` lookups
+stored under the same key. No builder combines these listing sets. Submitted results accept listing corruption flags
 as supplied, however, so the shared cache does not guarantee homogeneous flags.
 POE-302 adds no corruption filter.
 
