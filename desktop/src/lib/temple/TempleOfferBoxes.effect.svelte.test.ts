@@ -70,10 +70,12 @@ async function settle() {
 	flushSync();
 }
 
-/** A read whose panel carries the one fixture offer printed at `target`. */
-function sliceWith(target: string): TempleSlice {
-	const offer = OFFERS.find((o) => o.printedTarget === target);
-	if (offer === undefined) throw new Error(`tier-offers.json has no offer printed at ${target}`);
+/** A read whose panel carries the one fixture offer printed at `target`,
+ *  its value fields replaced by `value` when given. */
+function sliceWith(target: string, value?: Partial<NonNullable<OfferView['value']>>): TempleSlice {
+	const found = OFFERS.find((o) => o.printedTarget === target);
+	if (found === undefined) throw new Error(`tier-offers.json has no offer printed at ${target}`);
+	const offer = value === undefined ? found : { ...found, value: { ...found.value!, ...value } };
 	return {
 		...templeSliceDefault(),
 		status: 'read',
@@ -89,7 +91,7 @@ function sliceWith(target: string): TempleSlice {
 }
 
 /** The mounted box for `target`'s offer, once its measurement has placed it. */
-async function placedBox(target: string): Promise<HTMLElement> {
+async function placedBox(target: string, value?: Partial<NonNullable<OfferView['value']>>): Promise<HTMLElement> {
 	const { offerBoxes } = await import('./view');
 	const { default: TempleOfferBoxes } = await import('./TempleOfferBoxes.svelte');
 	const host = document.createElement('div');
@@ -97,7 +99,7 @@ async function placedBox(target: string): Promise<HTMLElement> {
 	mounted = mount(TempleOfferBoxes, {
 		target: host,
 		props: {
-			boxes: offerBoxes(sliceWith(target)),
+			boxes: offerBoxes(sliceWith(target, value)),
 			blocks: [{ x: 1300, y: 140, w: 280, h: 43 }],
 			panel: { x: 1300, y: 100, w: 300, h: 400 },
 			obstacles: [{ x: 1100, y: 40, w: 500, h: 400 }],
@@ -128,5 +130,23 @@ describe('TempleOfferBoxes tier description', () => {
 	])('keep:happy — an offer built at %s draws "%s"', async (target, text) => {
 		const box = await placedBox(target);
 		expect(box.querySelector('.content')?.textContent?.trim()).toBe(text);
+	});
+});
+
+describe('TempleOfferBoxes value slot (POE-542)', () => {
+	// keep:regression — POE-542: a room only the grade-ladder rung prices
+	// printed its 0.003c rung as `0.00c · est.` instead of saying it has no price.
+	it('keep:regression — a fallback-only room worth 0.003c reads "no price"', async () => {
+		const box = await placedBox('Workshop', { priced: 'fallback', total: 0.003 });
+		expect(box.querySelector('.val')?.textContent?.trim()).toBe('no price');
+		expect(box.textContent).not.toContain('0.00c');
+		expect(box.textContent).not.toContain('est.');
+	});
+
+	// keep:critical — silent: a market-priced cheap room would lose its number
+	// and read as unpriced, a plausible wrong value the player trusts.
+	it('keep:critical — a market-priced room worth 0.4c still prints 0.40c', async () => {
+		const box = await placedBox('Workshop', { priced: 'market', total: 0.4 });
+		expect(box.querySelector('.val')?.textContent?.trim()).toBe('0.40c');
 	});
 });
