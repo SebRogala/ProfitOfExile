@@ -51,6 +51,22 @@ func TestKeepCritical_ComputeGemFeaturesKeepsAClassifiedGemBelowTheCutoff(t *tes
 	}
 }
 
+// keep:critical — silent: a wrong cutoff changes which gems enter Font EV with no error.
+func TestKeepCritical_ComputeGemFeaturesDropsUnclassifiedGemsAtTheCutoff(t *testing.T) {
+	for _, tc := range []struct {
+		chaos float64
+		want  int
+	}{
+		{labTierCutoffChaos, 0},
+		{labTierCutoffChaos + 0.01, 1},
+	} {
+		g := GemPrice{Name: "Edge of Test", Variant: "20/20", Chaos: tc.chaos, Listings: 20, SampleCount: solidSample(), IsTransfigured: true, GemColor: "BLUE"}
+		if got := ComputeGemFeatures(tierInputAsOf, []GemPrice{g}, nil, testMarketContext(), nil, nil); len(got) != tc.want {
+			t.Errorf("unclassified %.2fc feature count = %d, want %d", tc.chaos, len(got), tc.want)
+		}
+	}
+}
+
 func TestComputeGemFeatures_BasicVelocities(t *testing.T) {
 	snapTime := time.Date(2026, 3, 15, 12, 0, 0, 0, time.UTC)
 	t0 := snapTime.Add(-3 * time.Hour)
