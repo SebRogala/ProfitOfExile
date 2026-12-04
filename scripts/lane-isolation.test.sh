@@ -271,4 +271,30 @@ check "setup succeeds when the main checkout holds no art" test "$rc" -eq 0
 check "setup names both art fetch targets when the main checkout holds no art" \
 	bash -c 'grep -qF "make lab-gem-art" <<<"$1" && grep -qF "make merc-seed-art" <<<"$1"' _ "$out"
 
+# keep:regression — a lane provisioned by the v1 guarded provisioner left setup at
+# its guard before the art step, so it never got the main checkout's art (POE-543).
+v1_token="io.pipeforge.allocation: $(printf v1 | sha256sum | cut -d' ' -f1)"
+p="$work/art-v1"
+fresh_project "$p" poe-543
+put_art "$p" README.md main-readme
+put_art "$p" first.png main-first
+lane="$p/.worktrees/poe-543"
+put_art "$lane" README.md lane-readme
+printf 'services: {}\nlabels:\n  %s\n' "$v1_token" >"$lane/docker-compose.lane.yml"
+rc=0
+out=$(cd "$lane" && "$script" setup 2>&1) || rc=$?
+check "setup of a v1-provisioned lane exits zero and reports the lane left unchanged" \
+	bash -c '[[ $1 -eq 0 ]] && grep -qF "provisioned by the v1 guarded provisioner; left unchanged" <<<"$2"' _ "$rc" "$out"
+check "setup gives a v1-provisioned lane the main checkout's art in both fixture directories" \
+	test "$(art_snapshot "$lane" ! -name README.md)" = "$(art_snapshot "$p" ! -name README.md)"
+
+# keep:critical — irreversible: teardown of a v1-provisioned lane must still refuse,
+# and must not remove the lane's art bytes.
+put_art "$lane" own.png lane-own
+before=$(art_snapshot "$lane")
+check "teardown of a v1-provisioned lane exits non-zero" \
+	bash -c '! (cd "$1" && "$2" teardown) >/dev/null 2>&1' _ "$lane" "$script"
+check "teardown of a v1-provisioned lane leaves the lane's art in place" \
+	test "$(art_snapshot "$lane")" = "$before"
+
 exit "$fail"
