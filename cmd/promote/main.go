@@ -3,6 +3,7 @@
 // Usage:
 //
 //	promote list                         — list all identified devices
+//	promote link [--apply] <prefix>...    — preview or apply owner linking and run renumbering
 //	promote <prefix> <role>              — set role for device matching fingerprint prefix
 //	promote <prefix> <role> "New Alias"  — set role + alias
 //
@@ -13,7 +14,9 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"sort"
@@ -22,6 +25,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	"profitofexile/internal/bossloot"
 	"profitofexile/internal/db"
 	"profitofexile/internal/device"
 )
@@ -32,13 +37,24 @@ import (
 var validRoles = []string{device.RoleUser, device.RoleBeta, device.RoleEditor, device.RoleAdmin}
 
 func main() {
-	if len(os.Args) < 2 {
-		printUsage()
+	if err := runCLI(os.Args[1:], os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
+	}
+}
+
+func runCLI(args []string, out io.Writer) error {
+	if len(args) == 0 {
+		printUsage()
+		return errors.New("command required")
+	}
+	switch args[0] {
+	case "help", "--help", "-h":
+		printUsage()
+		return nil
 	}
 
 	ctx := context.Background()
-
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
 		dbURL = "postgresql://profitofexile:profitofexile@postgres:5432/profitofexile"
@@ -46,32 +62,95 @@ func main() {
 
 	pool, err := db.NewPool(ctx, dbURL)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: database connection failed: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("database connection failed: %w", err)
 	}
 	defer pool.Close()
 
 	repo := device.NewRepository(pool)
 
-	switch os.Args[1] {
+	switch args[0] {
 	case "list":
-		if err := runList(ctx, repo); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-			os.Exit(1)
-		}
+		return runList(ctx, repo)
 	case "stats":
-		if err := runStats(ctx, repo); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-			os.Exit(1)
-		}
-	case "help", "--help", "-h":
-		printUsage()
+		return runStats(ctx, repo)
+	case "link":
+		return runLink(ctx, pool, args[1:], out)
 	default:
-		if err := runPromote(ctx, repo, os.Args[1:]); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-			os.Exit(1)
+		return runPromote(ctx, repo, args)
+	}
+}
+
+func runLink(ctx context.Context, pool *pgxpool.Pool, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("promote link", flag.ContinueOnError)
+	flags.SetOutput(out)
+	apply := flags.Bool("apply", false, "link devices and renumber boss loot runs")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() == 0 {
+		return errors.New("usage: promote link [--apply] <prefix>...")
+	}
+	if err := linkDevices(ctx, pool, flags.Args(), *apply, out); err != nil {
+		return fmt.Errorf("link devices: %w; resolve the error and re-run", err)
+	}
+	return nil
+}
+
+func linkDevices(ctx context.Context, pool *pgxpool.Pool, prefixes []string, apply bool, out io.Writer) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	repo := device.NewRepository(tx)
+	fingerprints := make([]string, 0, len(prefixes))
+	for _, prefix := range prefixes {
+		d, err := repo.GetByPrefix(ctx, prefix)
+		if err != nil {
+			return fmt.Errorf("look up device %q: %w", shortFingerprint(prefix), err)
+		}
+		fingerprints = append(fingerprints, d.Fingerprint)
+	}
+
+	var mapping []bossloot.Renumbering
+	if apply {
+		ownerID, err := device.LinkOwner(ctx, tx, fingerprints)
+		if err != nil {
+			return err
+		}
+		mapping, err = bossloot.RenumberGroup(ctx, tx, ownerID)
+		if err != nil {
+			return err
+		}
+	} else {
+		plan, err := device.ResolveOwner(ctx, tx, fingerprints)
+		if err != nil {
+			return err
+		}
+		mapping, err = bossloot.PlanRenumber(ctx, tx, plan.Members)
+		if err != nil {
+			return err
 		}
 	}
+	for _, run := range mapping {
+		reason := ""
+		if run.Duplicate != "" {
+			reason = " (" + run.Duplicate + ")"
+		}
+		if _, err := fmt.Fprintf(out, "%s %s %s v%d %d → %d%s\n", shortFingerprint(run.Fingerprint),
+			run.Boss, run.ProfileKey, run.ProfileVersion, run.OldNumber, run.NewNumber, reason); err != nil {
+			return err
+		}
+	}
+	if apply {
+		return tx.Commit(ctx)
+	}
+	return tx.Rollback(ctx)
+}
+
+func shortFingerprint(fingerprint string) string {
+	return fingerprint[:min(len(fingerprint), 8)]
 }
 
 func runList(ctx context.Context, repo *device.Repository) error {
@@ -89,10 +168,7 @@ func runList(ctx context.Context, repo *device.Repository) error {
 	fmt.Fprintln(w, "PREFIX\tALIAS\tROLE\tBANNED\tVERSION\tLAST SEEN")
 	fmt.Fprintln(w, "------\t-----\t----\t------\t-------\t---------")
 	for _, d := range devices {
-		prefix := d.Fingerprint
-		if len(prefix) > 8 {
-			prefix = prefix[:8]
-		}
+		prefix := shortFingerprint(d.Fingerprint)
 
 		alias := "-"
 		if d.Alias != nil {
@@ -154,12 +230,7 @@ func runPromote(ctx context.Context, repo *device.Repository, args []string) err
 		displayAlias = *d.Alias
 	}
 
-	shortFP := d.Fingerprint
-	if len(shortFP) > 8 {
-		shortFP = shortFP[:8]
-	}
-
-	fmt.Printf("Device %s promoted to %s (alias: %s)\n", shortFP, role, displayAlias)
+	fmt.Printf("Device %s promoted to %s (alias: %s)\n", shortFingerprint(d.Fingerprint), role, displayAlias)
 	return nil
 }
 
@@ -232,6 +303,7 @@ func printUsage() {
 Commands:
   list                         List all identified devices
   stats                        Show device statistics (total, active, by role/version)
+  link [--apply] <prefix>...   Preview or apply owner linking and run renumbering
   <prefix> <role>              Set role for device matching fingerprint prefix
   <prefix> <role> "alias"      Set role and alias
 

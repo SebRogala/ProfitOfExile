@@ -14,20 +14,39 @@ auto-registered. HTTP handling lives in `internal/server/middleware`
 `DeviceIdentify`).
 
 The nullable `devices.owner_id` column can associate devices with an owner.
-Under POE-359, planned behavior lets admins link devices and treats each
-unlinked device as its own group. Owner grouping is independent of device
-authentication.
+Admins can link devices under one owner. Boss loot uses one run sequence
+per group and treats each unlinked device as its own group. Owner grouping
+is independent of device authentication.
+
+## Link devices
+
+Run `promote link <prefix>...` to preview how runs across the entire owner
+group would be renumbered by date. The preview flags likely duplicates and
+leaves devices, runs, owners, and the owner ID sequence untouched.
+
+Run `promote link --apply <prefix>...` to link the devices and renumber
+the whole group in one transaction. Both modes refuse devices that
+already belong to different owners. Re-run the command if PostgreSQL
+reports a deadlock. Unlinking is deferred.
+
+Import historical boss loot before linking. See the
+[importer prerequisites](../../cmd/boss-loot-import/README.md).
 
 ## Published surface
 
 - `Device` — the record; attached to the request context by the middleware.
 - `Repository`, `NewRepository` — built in `cmd/server` and `cmd/promote`.
   `cmd/promote` uses `GetByPrefix`, `ListIdentified`, `SetRole` and `Stats`.
+- `ResolveOwner` checks the named devices and returns the prospective owner
+  and complete group in the caller's transaction. `LinkOwner` uses that
+  resolution to assign the devices in the same transaction.
+- `bossloot.RenumberGroup` applies the whole group's run sequence in that transaction.
 - `Upserter` (middleware) and `AliasSetter` (`DeviceIdentify`) — narrow
   interfaces the server packages depend on.
 - `Entitlements` and the `Role*`, `Channel*`, `Feature*` constants — used by
   `DeviceMe`; `cmd/promote` validates roles against the `Role*` constants.
-- `ErrNotFound`, `ErrAmbiguousPrefix` — checked by `cmd/promote`.
+- `ErrNotFound`, `ErrAmbiguousPrefix` — prefix lookup errors.
+  `ErrOwnerConflict` covers missing devices or conflicting owners during linking.
 
 ## Owner decisions
 

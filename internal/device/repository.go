@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // ErrAmbiguousPrefix is returned by GetByPrefix when the prefix matches
@@ -17,14 +16,23 @@ var ErrAmbiguousPrefix = errors.New("device: ambiguous fingerprint prefix — ma
 // ErrNotFound is returned when no device matches the query.
 var ErrNotFound = errors.New("device: not found")
 
-// Repository handles device persistence in PostgreSQL.
-type Repository struct {
-	pool *pgxpool.Pool
+// ErrOwnerConflict indicates a missing device or an attempt to combine separate owners.
+var ErrOwnerConflict = errors.New("device: owner conflict")
+
+type deviceQueries interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
-// NewRepository creates a device repository backed by the given connection pool.
-func NewRepository(pool *pgxpool.Pool) *Repository {
-	return &Repository{pool: pool}
+// Repository handles device persistence in PostgreSQL.
+type Repository struct {
+	db deviceQueries
+}
+
+// NewRepository creates a device repository backed by a connection pool or transaction.
+func NewRepository(db deviceQueries) *Repository {
+	return &Repository{db: db}
 }
 
 // GroupDevicesSQL selects the caller and its owner peers. Pass a SQL parameter
@@ -34,11 +42,83 @@ func GroupDevicesSQL(param string) string {
 SELECT g.fingerprint FROM devices s JOIN devices g ON g.owner_id = s.owner_id WHERE s.fingerprint = ` + param
 }
 
+// OwnerPlan describes the owner and full membership that linking would produce.
+type OwnerPlan struct {
+	OwnerID int64
+	Members []string
+}
+
+// ResolveOwner locks the named devices and their existing owner, if any.
+func ResolveOwner(ctx context.Context, tx pgx.Tx, fingerprints []string) (OwnerPlan, error) {
+	named := make(map[string]struct{}, len(fingerprints))
+	for _, fingerprint := range fingerprints {
+		named[fingerprint] = struct{}{}
+	}
+	if len(named) == 0 {
+		return OwnerPlan{}, fmt.Errorf("%w: no devices specified", ErrOwnerConflict)
+	}
+
+	rows, err := tx.Query(ctx, `SELECT fingerprint, owner_id FROM devices
+		WHERE fingerprint = ANY($1) ORDER BY fingerprint FOR UPDATE`, fingerprints)
+	if err != nil {
+		return OwnerPlan{}, err
+	}
+	var plan OwnerPlan
+	var fingerprint string
+	var ownerID *int64
+	_, err = pgx.ForEachRow(rows, []any{&fingerprint, &ownerID}, func() error {
+		plan.Members = append(plan.Members, fingerprint)
+		if ownerID != nil {
+			if plan.OwnerID != 0 && plan.OwnerID != *ownerID {
+				return fmt.Errorf("%w: devices belong to different owners", ErrOwnerConflict)
+			}
+			plan.OwnerID = *ownerID
+		}
+		return nil
+	})
+	if err != nil {
+		return OwnerPlan{}, err
+	}
+	if len(plan.Members) != len(named) {
+		return OwnerPlan{}, fmt.Errorf("%w: a device no longer exists", ErrOwnerConflict)
+	}
+	if plan.OwnerID == 0 {
+		return plan, nil
+	}
+
+	// Lock the owner before changing any foreign key that references it.
+	if err := tx.QueryRow(ctx, `SELECT id FROM owners WHERE id=$1 FOR UPDATE`, plan.OwnerID).Scan(&plan.OwnerID); err != nil {
+		return OwnerPlan{}, err
+	}
+	rows, err = tx.Query(ctx, `SELECT fingerprint FROM devices
+		WHERE owner_id=$1 OR fingerprint = ANY($2) ORDER BY fingerprint`, plan.OwnerID, fingerprints)
+	if err != nil {
+		return OwnerPlan{}, err
+	}
+	plan.Members, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	return plan, err
+}
+
+// LinkOwner associates the named devices with one owner in the caller's transaction.
+func LinkOwner(ctx context.Context, tx pgx.Tx, fingerprints []string) (int64, error) {
+	plan, err := ResolveOwner(ctx, tx, fingerprints)
+	if err != nil {
+		return 0, err
+	}
+	if plan.OwnerID == 0 {
+		if err := tx.QueryRow(ctx, `INSERT INTO owners DEFAULT VALUES RETURNING id`).Scan(&plan.OwnerID); err != nil {
+			return 0, err
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE devices SET owner_id=$1 WHERE fingerprint = ANY($2)`, plan.OwnerID, fingerprints)
+	return plan.OwnerID, err
+}
+
 // Upsert inserts a new device or updates last_seen and app_version for an
 // existing one. Returns the full device record after the upsert.
 func (r *Repository) Upsert(ctx context.Context, fingerprint, appVersion string) (*Device, error) {
 	var d Device
-	err := r.pool.QueryRow(ctx,
+	err := r.db.QueryRow(ctx,
 		`INSERT INTO devices (fingerprint, app_version)
 		 VALUES ($1, $2)
 		 ON CONFLICT (fingerprint) DO UPDATE
@@ -56,7 +136,7 @@ func (r *Repository) Upsert(ctx context.Context, fingerprint, appVersion string)
 // Returns ErrAmbiguousPrefix if more than one device matches, and ErrNotFound
 // if none match. Used by the promote CLI for short-prefix lookups.
 func (r *Repository) GetByPrefix(ctx context.Context, prefix string) (*Device, error) {
-	rows, err := r.pool.Query(ctx,
+	rows, err := r.db.Query(ctx,
 		`SELECT fingerprint, alias, role, banned, app_version, first_seen, last_seen
 		 FROM devices
 		 WHERE LEFT(fingerprint, LENGTH($1)) = $1
@@ -93,7 +173,7 @@ func (r *Repository) GetByPrefix(ctx context.Context, prefix string) (*Device, e
 // ListIdentified returns all devices that have an alias set (alias IS NOT NULL).
 // Used by the promote CLI to show known devices.
 func (r *Repository) ListIdentified(ctx context.Context) ([]Device, error) {
-	rows, err := r.pool.Query(ctx,
+	rows, err := r.db.Query(ctx,
 		`SELECT fingerprint, alias, role, banned, app_version, first_seen, last_seen
 		 FROM devices
 		 WHERE alias IS NOT NULL
@@ -114,7 +194,7 @@ func (r *Repository) SetRole(ctx context.Context, fingerprint, role, alias strin
 	var err error
 
 	if alias != "" {
-		ct, err = r.pool.Exec(ctx,
+		ct, err = r.db.Exec(ctx,
 			`UPDATE devices SET role = $2, alias = $3 WHERE fingerprint = $1`,
 			fingerprint, role, alias,
 		)
@@ -122,7 +202,7 @@ func (r *Repository) SetRole(ctx context.Context, fingerprint, role, alias strin
 			return fmt.Errorf("device set role+alias %q: %w", fingerprint, err)
 		}
 	} else {
-		ct, err = r.pool.Exec(ctx,
+		ct, err = r.db.Exec(ctx,
 			`UPDATE devices SET role = $2 WHERE fingerprint = $1`,
 			fingerprint, role,
 		)
@@ -138,7 +218,7 @@ func (r *Repository) SetRole(ctx context.Context, fingerprint, role, alias strin
 
 // SetAlias updates just the alias for a device. Used by the identify endpoint.
 func (r *Repository) SetAlias(ctx context.Context, fingerprint, alias string) error {
-	ct, err := r.pool.Exec(ctx,
+	ct, err := r.db.Exec(ctx,
 		`UPDATE devices SET alias = $2 WHERE fingerprint = $1`,
 		fingerprint, alias,
 	)
@@ -154,7 +234,7 @@ func (r *Repository) SetAlias(ctx context.Context, fingerprint, alias string) er
 // List returns all devices ordered by last_seen descending.
 // Used by the admin devices endpoint.
 func (r *Repository) List(ctx context.Context) ([]Device, error) {
-	rows, err := r.pool.Query(ctx,
+	rows, err := r.db.Query(ctx,
 		`SELECT fingerprint, alias, role, banned, app_version, first_seen, last_seen
 		 FROM devices
 		 ORDER BY last_seen DESC`,
@@ -185,7 +265,7 @@ func (r *Repository) Stats(ctx context.Context) (*DeviceStats, error) {
 
 	// Exclusive activity buckets: each device counted in exactly one window.
 	// Active8h + Active24h + Active7d + (implicit inactive) = Total.
-	err := r.pool.QueryRow(ctx, `SELECT
+	err := r.db.QueryRow(ctx, `SELECT
 		COUNT(*),
 		COUNT(*) FILTER (WHERE last_seen > NOW() - INTERVAL '8 hours'),
 		COUNT(*) FILTER (WHERE last_seen > NOW() - INTERVAL '24 hours' AND last_seen <= NOW() - INTERVAL '8 hours'),
@@ -198,7 +278,7 @@ func (r *Repository) Stats(ctx context.Context) (*DeviceStats, error) {
 	}
 
 	// By role
-	rows, err := r.pool.Query(ctx, `SELECT role, COUNT(*) FROM devices GROUP BY role`)
+	rows, err := r.db.Query(ctx, `SELECT role, COUNT(*) FROM devices GROUP BY role`)
 	if err != nil {
 		return nil, fmt.Errorf("device stats by role: %w", err)
 	}
@@ -216,7 +296,7 @@ func (r *Repository) Stats(ctx context.Context) (*DeviceStats, error) {
 	}
 
 	// By version
-	rows2, err := r.pool.Query(ctx, `SELECT COALESCE(app_version, 'unknown'), COUNT(*) FROM devices GROUP BY app_version`)
+	rows2, err := r.db.Query(ctx, `SELECT COALESCE(app_version, 'unknown'), COUNT(*) FROM devices GROUP BY app_version`)
 	if err != nil {
 		return nil, fmt.Errorf("device stats by version: %w", err)
 	}

@@ -1,10 +1,12 @@
 package bossloot
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -54,6 +56,172 @@ func lockWrites(ctx context.Context, tx pgx.Tx, fingerprint string, ownerID *int
 	key, _ := json.Marshal([]any{"bossloot", tag, id, p.Boss, p.ProfileKey, p.ProfileVersion})
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, string(key))
 	return err
+}
+
+// Renumbering describes one stored run and its position in the owner group.
+type Renumbering struct {
+	Profile
+	League      string
+	ID          int64
+	Fingerprint string
+	Date        *time.Time
+	OldNumber   int64
+	NewNumber   int64
+	Duplicate   string
+}
+
+type renumberRow struct {
+	Renumbering
+	seed *string
+}
+
+func planProfile(rows []renumberRow) []Renumbering {
+	slices.SortFunc(rows, func(a, b renumberRow) int {
+		switch {
+		case a.Date == nil && b.Date != nil:
+			return -1
+		case a.Date != nil && b.Date == nil:
+			return 1
+		case a.Date != nil && b.Date != nil:
+			if order := a.Date.Compare(*b.Date); order != 0 {
+				return order
+			}
+		}
+		return cmp.Or(cmp.Compare(a.OldNumber, b.OldNumber), cmp.Compare(a.ID, b.ID), cmp.Compare(a.League, b.League))
+	})
+
+	type match struct {
+		device string
+		shared bool
+	}
+	seeds := make(map[string]match)
+	dates := make(map[int64]match)
+	for _, row := range rows {
+		if row.seed != nil {
+			previous, found := seeds[*row.seed]
+			seeds[*row.seed] = match{row.Fingerprint, previous.shared || (found && previous.device != row.Fingerprint)}
+		}
+		if row.Date != nil {
+			date := row.Date.UnixMicro()
+			previous, found := dates[date]
+			dates[date] = match{row.Fingerprint, previous.shared || (found && previous.device != row.Fingerprint)}
+		}
+	}
+	result := make([]Renumbering, 0, len(rows))
+	for i, row := range rows {
+		row.NewNumber = int64(i) + 1
+		switch {
+		case row.seed != nil && seeds[*row.seed].shared:
+			row.Duplicate = "same seed"
+		case row.Date != nil && dates[row.Date.UnixMicro()].shared:
+			row.Duplicate = "same date"
+		}
+		result = append(result, row.Renumbering)
+	}
+	return result
+}
+
+const memberRuns = ` FROM boss_loot_runs WHERE device_id = ANY($1)`
+
+func renumberProfiles(ctx context.Context, tx pgx.Tx, members []string) ([]Profile, error) {
+	rows, err := tx.Query(ctx, `SELECT DISTINCT boss, profile_key, profile_version`+memberRuns+
+		` ORDER BY boss, profile_key, profile_version`, members)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Profile])
+}
+
+func readProfilePlan(ctx context.Context, tx pgx.Tx, members []string, profile Profile, forUpdate bool) ([]Renumbering, error) {
+	query := `SELECT league, id, device_id, date, run_number, seed` + memberRuns +
+		` AND boss=$2 AND profile_key=$3 AND profile_version=$4`
+	if forUpdate {
+		query += ` FOR UPDATE`
+	}
+	rows, err := tx.Query(ctx, query, members, profile.Boss, profile.ProfileKey, profile.ProfileVersion)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (renumberRow, error) {
+		run := renumberRow{Renumbering: Renumbering{Profile: profile}}
+		err := row.Scan(&run.League, &run.ID, &run.Fingerprint, &run.Date, &run.OldNumber, &run.seed)
+		return run, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return planProfile(runs), nil
+}
+
+// PlanRenumber previews the members' new run numbers using plain reads.
+func PlanRenumber(ctx context.Context, tx pgx.Tx, members []string) ([]Renumbering, error) {
+	profiles, err := renumberProfiles(ctx, tx, members)
+	if err != nil {
+		return nil, err
+	}
+	var result []Renumbering
+	for _, profile := range profiles {
+		mapping, err := readProfilePlan(ctx, tx, members, profile, false)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, mapping...)
+	}
+	return result, nil
+}
+
+// RenumberGroup applies the shared run sequence to all devices in the owner group.
+func RenumberGroup(ctx context.Context, tx pgx.Tx, ownerID int64) ([]Renumbering, error) {
+	rows, err := tx.Query(ctx, `SELECT fingerprint FROM devices WHERE owner_id=$1 ORDER BY fingerprint`, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	members, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	profiles, err := renumberProfiles(ctx, tx, members)
+	if err != nil {
+		return nil, err
+	}
+	var result []Renumbering
+	for _, profile := range profiles {
+		if err := lockWrites(ctx, tx, "", &ownerID, profile); err != nil {
+			return nil, err
+		}
+		mapping, err := readProfilePlan(ctx, tx, members, profile, true)
+		if err != nil {
+			return nil, err
+		}
+		if err := applyProfilePlan(ctx, tx, mapping); err != nil {
+			return nil, err
+		}
+		result = append(result, mapping...)
+	}
+	return result, nil
+}
+
+func applyProfilePlan(ctx context.Context, tx pgx.Tx, mapping []Renumbering) error {
+	var highest int64
+	for _, run := range mapping {
+		highest = max(highest, run.OldNumber)
+	}
+	offset := max(highest, int64(len(mapping)))
+	if highest > math.MaxInt64-offset {
+		return errors.New("boss loot: run numbers exceed the renumbering range")
+	}
+	// Park every run above both sequences before assigning final numbers.
+	for _, run := range mapping {
+		if _, err := tx.Exec(ctx, `UPDATE boss_loot_runs SET run_number = run_number + $3 WHERE league = $1 AND id = $2`, run.League, run.ID, offset); err != nil {
+			return err
+		}
+	}
+	for _, run := range mapping {
+		if _, err := tx.Exec(ctx, `UPDATE boss_loot_runs SET run_number = $3 WHERE league = $1 AND id = $2`, run.League, run.ID, run.NewNumber); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Retention can lock a run before its device, the reverse of the write order.
