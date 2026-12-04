@@ -321,5 +321,63 @@ mod tests {
             assert!(probe(&frame, &lab).is_some(),
                 "the controller-UI gem pick must be recognised");
         }
+
+        // keep:regression (POE-546, Operator-reported): with a gem selected in the KBM
+        // gem picker the CONFIRM turns into an orange plate, the pixel CONFIRM templates
+        // miss, and the pick went undetected. Fixture: the player's 3840x2160 @ ui_scale
+        // 1.8 capture, rect (x 340, y 190, w 760, h 720) of the player's 1387x1675
+        // screenshot cropped losslessly with ffmpeg `crop`. The pink line, the
+        // "Font panel" label and the blue slot boxes are the app's region preview drawn
+        // on the player's screen; by pixel inspection they overlap neither the title nor
+        // the CONFIRM area. The screenshot's pink outline (x 49, y 319) is the Auto Font
+        // region (596, 439), so the screenshot starts at (547, 120) on screen; the slots
+        // are the Auto 4K slots minus that origin minus the crop origin.
+        const SELECTED_CROP_ORIGIN: (i32, i32) = (547 + 340, 120 + 190);
+
+        fn selected_crop() -> (Capture, LabPlacements) {
+            let mut frame = frame();
+            frame.image = image::load_from_memory(
+                include_bytes!("../../tests/fixtures/lab/font-gems-selected-4k-crop.png")).unwrap();
+            let screen = crate::ssot::screen_from_geometry(3840, 2160, 1, (0,0), [0,0,3840,2160], 0);
+            let mut lab = crate::ssot::placements(&screen).lab;
+            lab.gem_slots = lab.gem_slots.map(|[x, y, w, h]|
+                [x - SELECTED_CROP_ORIGIN.0, y - SELECTED_CROP_ORIGIN.1, w, h]);
+            (frame, lab)
+        }
+
+        #[test]
+        fn selected_gem_orange_confirm_matches_through_ocr() {
+            let (frame, lab) = selected_crop();
+            for [x, y, w, h] in lab.gem_slots {
+                assert!(x >= 0 && y >= 0 && x + w <= frame.image.width() as i32
+                    && y + h <= frame.image.height() as i32, "slot {:?} outside the crop", [x, y, w, h]);
+            }
+            for templates in [Templates::Full, Templates::HoveredLeft] {
+                let called = std::cell::Cell::new(false);
+                let recognize = |_: &DynamicImage| { called.set(true); Ok(vec!["CONFIR M".to_string()]) };
+                assert!(probe_with_ocr(&frame, &lab, templates, recognize).is_some(),
+                    "the selected-gem picker must be recognised by the OCR CONFIRM fallback");
+                assert!(called.get(), "the pixel CONFIRM misses, so the OCR fallback must run");
+            }
+        }
+    }
+
+    mod keep_critical {
+        use super::*;
+
+        // keep:critical (silent): a CONFIRM read as the gem picker with no Divine Font
+        // title above it makes a false gem read, and the price shown is the wrong
+        // item's. The OCR fallback must keep the title check.
+        #[test]
+        fn ocr_confirm_without_font_title_rejects() {
+            let mut frame = frame();
+            image::imageops::replace(&mut frame.image, &DynamicImage::new_rgb8(176,40), 540,216);
+            let lab = crate::ssot::placements_for(None).lab;
+            for templates in [Templates::Full, Templates::HoveredLeft] {
+                let recognize = |_: &DynamicImage| Ok(vec!["CONFIR M".to_string()]);
+                assert!(probe_with_ocr(&frame, &lab, templates, recognize).is_none(),
+                    "a CONFIRM without the Font title must not count as the gem picker");
+            }
+        }
     }
 }
