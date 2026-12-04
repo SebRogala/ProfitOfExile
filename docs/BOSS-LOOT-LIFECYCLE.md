@@ -91,7 +91,7 @@ Current routes shipped in `a5594665`:
 | `GET /api/boss-loot/runs` | List the device's owner group history for the profile. |
 | `PATCH /api/boss-loot/runs/{id}` | Edit a group run's items using expectedVersion. |
 | `POST /api/boss-loot/runs/{id}/delete` | Delete a group run using expectedVersion. |
-| `GET /api/boss-loot/stats` | View cumulative stats for the owner group or all devices. Both scopes return the group's next run number. |
+| `GET /api/boss-loot/stats` | View cumulative stats for the owner group or all runs in the profile. Both scopes return the group's next run number. |
 
 All routes require device identification. An unlinked device is its own group.
 Writes use the device write limiter.
