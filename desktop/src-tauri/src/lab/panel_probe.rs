@@ -1,6 +1,6 @@
 //! Pixel-only gem-choice recognition, measured on the real lab fixture.
 use std::sync::OnceLock;
-use image::{GenericImageView, RgbImage};
+use image::{DynamicImage, GenericImageView, RgbImage};
 use crate::{capture::Capture, ssot::LabPlacements};
 
 #[derive(Debug, Clone, Copy)]
@@ -55,7 +55,7 @@ fn font_title_above_popup(image: &RgbImage, title: &RgbImage, x: i32, max_y: i32
 enum Templates { Full, HoveredLeft }
 
 pub(crate) fn probe(frame: &Capture, lab: &LabPlacements) -> Option<GemPanelEvidence> {
-    probe_with(frame, lab, Templates::Full)
+    probe_with_ocr(frame, lab, Templates::Full, crate::ocr::recognize_text)
 }
 
 /// A hovered gem's tooltip covers the right of the title and the KBM CONFIRM.
@@ -65,7 +65,7 @@ pub(crate) fn probe(frame: &Capture, lab: &LabPlacements) -> Option<GemPanelEvid
 /// pixels and a live log only, with no hovered frame.
 /// The caller gates this on an armed gem context and a cursor over a slot frame.
 pub(crate) fn probe_hovered(frame: &Capture, lab: &LabPlacements) -> Option<GemPanelEvidence> {
-    probe_with(frame, lab, Templates::HoveredLeft).or_else(|| popup_border(frame, lab))
+    probe_with_ocr(frame, lab, Templates::HoveredLeft, crate::ocr::recognize_text).or_else(|| popup_border(frame, lab))
 }
 
 /// The outer-slot centre pitch and its scale against [`KBM_PITCH`].
@@ -134,7 +134,10 @@ fn mean_rgb<const N: usize>(image: &image::DynamicImage, points: [(i32, i32); N]
     Some(sum.map(|total| total as f32 / N as f32))
 }
 
-fn probe_with(frame: &Capture, lab: &LabPlacements, templates: Templates) -> Option<GemPanelEvidence> {
+/// With a gem selected the KBM CONFIRM turns orange and its pixel templates
+/// miss; then the CONFIRM crop is read by `recognize` (the title still decides).
+fn probe_with_ocr(frame: &Capture, lab: &LabPlacements, templates: Templates,
+    recognize: impl Fn(&DynamicImage) -> Result<Vec<String>, String>) -> Option<GemPanelEvidence> {
     let slot = lab.gem_slots[1];
     let (pitch, scale) = slot_pitch_scale(lab)?;
     let x = slot[0] + slot[2] / 2 - (88.0 * scale).round() as i32;
@@ -175,7 +178,19 @@ fn probe_with(frame: &Capture, lab: &LabPlacements, templates: Templates) -> Opt
     // The Font window behind the popup grows with difficulty (Cruel lifts the
     // title 26 px at 1080p) while the popup and CONFIRM stay fixed to the slots,
     // so the title is searched upward to the frame top rather than at a fixed offset.
-    (confirm_found && font_title_above_popup(&image, &title, x, y + margin, margin)).then_some(GemPanelEvidence)
+    if !font_title_above_popup(&image, &title, x, y + margin, margin) { return None; }
+    if confirm_found { return Some(GemPanelEvidence); }
+    // The player's frame reads "CONFIR M", so whitespace is dropped before comparing.
+    let crop_left = (left + x + cx - margin).max(0);
+    let crop_top = (y + cy - margin).max(0);
+    let crop_right = (left + x + cx + margin + confirm.width() as i32).min(frame.image.width() as i32);
+    let crop_bottom = (y + cy + margin + confirm.height() as i32).min(frame.image.height() as i32);
+    if crop_right <= crop_left || crop_bottom <= crop_top { return None; }
+    let crop = frame.image.crop_imm(crop_left as u32, crop_top as u32,
+        (crop_right - crop_left) as u32, (crop_bottom - crop_top) as u32);
+    recognize(&crop).ok()?.iter()
+        .any(|text| text.split_whitespace().collect::<String>().to_uppercase() == "CONFIRM")
+        .then_some(GemPanelEvidence)
 }
 
 #[cfg(test)]
