@@ -395,7 +395,7 @@ describe('Temple sidebar (POE-549)', () => {
 	// already be in the sidebar like Lab.
 	it.each([true, false])('keep:regression shows the Temple entry and reader switch with no features when expanded=%s', async (open) => {
 		const html = await sidebar(open, false);
-		expect(html).toMatch(open ? /nav-item[^>]*>.*?<span>Temple<\/span>/s : /title="Temple of Atzoatl"/);
+		expect(html).toMatch(open ? /<button\b[^>]*\sclass="nav-item(?:\s[^"]*)?"[^>]*>(?:(?!<\/button>).)*<span>Temple<\/span>/s : /title="Temple of Atzoatl"/);
 		expect(html).toMatch(/<button[^>]*title="Temple reader:/);
 	});
 
