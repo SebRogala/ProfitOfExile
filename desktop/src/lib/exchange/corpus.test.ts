@@ -17,8 +17,8 @@
  * closure and filter derivations over those exact bytes. A Go-side change to what
  * is served now breaks a DESKTOP test named after the incident it re-opened.
  *
- * WHAT THE FIXTURES CARRY (nineteen served plays per horizon; the three carrying
- * `noOffers` stay out of this file, so sixteen are checked here):
+ * WHAT THE FIXTURES CARRY (nineteen served plays per horizon, all checked here,
+ * each with the `display` Go's `Decorate` gives it on the served path):
  *
  * - the Apocalypse card's spreadless newest hour (2026-08-22, ADR-017's first
  *   amendment) — a best-case LOSS with a positive measured expectation;
@@ -31,6 +31,8 @@
  *   `windowPriced` with its span;
  * - the Divine Vessel's 100% tick (POE-184) — a −100% round trip with no run;
  * - a recipe too young to have an expectation (`lowCoverage`);
+ * - three plays whose executing side stood empty in the newest hour (POE-281),
+ *   served with `noOffers`;
  * - and the clean direct / divine-quoted / 1-hop shapes they are ranked against.
  *
  * WHAT IT ASSERTS, and against what: the equations of
@@ -61,7 +63,6 @@
 import { describe, it, expect } from 'vitest';
 import dayWire from '../../../../internal/exchange/testdata/wire/day.json';
 import recentWire from '../../../../internal/exchange/testdata/wire/recent.json';
-import parity from '../../../../internal/exchange/testdata/wire/page-parity.json';
 import {
 	CHAOS_ID,
 	DIVINE_ID,
@@ -138,6 +139,8 @@ interface WirePlay {
 	simEntries: number;
 	lowCoverage: boolean;
 	lastHour: string;
+	/** Go's `Decorate` output, as the served path stores it with the play. */
+	display: PlayDisplay;
 }
 
 /** The engine's `exchange.Result` — the whole committed fixture. */
@@ -221,11 +224,9 @@ function syntheticName(id: string): string {
  * be caught here, because no play in this corpus is filed under a category at all.
  */
 function wrapAsResponse(wire: WireResult): CurrencyExchangeResponse {
-	// noOffers rows: page-parity.json never recorded them and its generator crashes; restore under POE-412.
-	const plays = wire.plays.filter((play) => !play.noOffers).map(
+	const plays = wire.plays.map(
 		(play): CurrencyExchangePlay => ({
 			...play,
-			display: serverDisplay(wire.horizon, play.key),
 			mode: play.mode === '1-hop' ? '1-hop' : 'direct',
 			legs: play.legs.map(
 				(leg): CurrencyExchangeLeg => ({
@@ -262,19 +263,6 @@ function wrapAsResponse(wire: WireResult): CurrencyExchangeResponse {
 		showConvert: plays.some((play) => play.legs.length > 2),
 		itemUniverse: []
 	};
-}
-
-/**
- * The `display` the server sends with this corpus play (ADR-030): Go's
- * `Decorate` output, recorded per play in `page-parity.json` (day keys there
- * carry a `day:` prefix).
- */
-function serverDisplay(horizon: string, key: string): PlayDisplay {
-	const recorded = (parity as unknown as { plays: { play: { key: string }; display: PlayDisplay }[] }).plays;
-	const wanted = horizon === 'day' ? `day:${key}` : key;
-	const found = recorded.find((entry) => entry.play.key === wanted);
-	if (found === undefined) throw new Error(`page-parity.json has no display for ${wanted}`);
-	return found.display;
 }
 
 const RECENT = wrapAsResponse(recentWire as WireResult);
@@ -314,6 +302,9 @@ const SCARAB_DIVINE_KEY = `direct:${DIVINE}|Metadata/Items/Threads/BreachThread`
 const SCARAB_CHAOS_KEY = `direct:${CHAOS}|Metadata/Items/Threads/BreachThread`;
 const SCARAB_HOP_DIVINE_KEY = `1-hop:Metadata/Items/Threads/BreachThread|${DIVINE}|${CHAOS}`;
 const DIVINE_ANCHOR_KEY = `direct:${CHAOS}|${DIVINE}`;
+const TATTOO_DIRECT_KEY = `direct:${CHAOS}|Metadata/Items/Tattoos/JourneyTattoo`;
+const TATTOO_BUY_KEY = `1-hop:Metadata/Items/Tattoos/JourneyTattoo|${CHAOS}|${DIVINE}`;
+const TATTOO_NO_BIDS_KEY = `direct:${CHAOS}|Metadata/Items/Tattoos/JourneyTattooNoBids`;
 
 /**
  * Every served key, named after the incident or the shape it carries.
@@ -322,7 +313,7 @@ const DIVINE_ANCHOR_KEY = `direct:${CHAOS}|${DIVINE}`;
  * hiding a row fails with a sentence naming the market and its date rather than
  * with a diff of `Metadata/Items/...` paths. The twelve names the Go corpus
  * already uses are copied verbatim from
- * `TestCorpus_everyIncidentMarket_isServedInBothHorizons`; the four the Go list
+ * `TestCorpus_everyIncidentMarket_isServedInBothHorizons`; the seven the Go list
  * does not name are described by the spec that produces them.
  */
 const INCIDENT_NAMES: Record<string, string> = {
@@ -342,7 +333,10 @@ const INCIDENT_NAMES: Record<string, string> = {
 	[APOCALYPSE_WINDOW_KEY]:
 		'Apocalypse card, thin newest hour priced from the window (POE-252, 2026-09-04)',
 	[MAWR_JUNK_KEY]: 'Mawr Blaidd, junk low IN the newest hour (POE-188)',
-	[VESSEL_KEY]: 'Divine Vessel, a 100% tick (POE-184)'
+	[VESSEL_KEY]: 'Divine Vessel, a 100% tick (POE-184)',
+	[TATTOO_DIRECT_KEY]: 'Journey Tattoo direct flip, buying off an empty ask side (POE-281)',
+	[TATTOO_BUY_KEY]: 'Journey Tattoo triangle entered in chaos, buying off an empty ask side (POE-281)',
+	[TATTOO_NO_BIDS_KEY]: 'no-bids Journey Tattoo flip, selling into no bids (POE-281)'
 };
 
 /** One play's incident name, or the raw key when the corpus grew a row this file has never seen. */
@@ -383,7 +377,10 @@ const POSTINGS: Record<string, { units: number; basis: 'posting' | 'single' }> =
 	// read off the regenerated golden exactly as every entry above is.
 	[APOCALYPSE_WINDOW_KEY]: { units: 1, basis: 'posting' },
 	[MAWR_JUNK_KEY]: { units: 1, basis: 'posting' },
-	[VESSEL_KEY]: { units: 35, basis: 'posting' }
+	[VESSEL_KEY]: { units: 35, basis: 'posting' },
+	[TATTOO_DIRECT_KEY]: { units: 1, basis: 'posting' },
+	[TATTOO_BUY_KEY]: { units: 1, basis: 'posting' },
+	[TATTOO_NO_BIDS_KEY]: { units: 1, basis: 'posting' }
 };
 
 // ---------------------------------------------------------------- the tools --
@@ -505,7 +502,7 @@ describe('the engine fixtures', () => {
 		});
 	}
 
-	it('serves the same sixteen recipes in both horizons, in the same order', () => {
+	it('serves the same nineteen recipes in both horizons, in the same order', () => {
 		// The horizons differ in window length and therefore in `hoursSeen`, and in
 		// nothing else the desktop reads. That is a fact about the corpus feed rather
 		// than a rule — but a horizon that started dropping a market, or reordering
@@ -545,6 +542,8 @@ describe('the engine fixtures', () => {
  * another emitted figure, or against the wire fields and the case's own literal
  * `units`. The only literals are `POSTINGS`, which §7 requires.
  */
+// keep:critical — silent: a desktop derivation wrong on an empty-side (`noOffers`)
+// play, or on any served row, renders a plausible wrong figure the reader trusts.
 for (const { horizon, response } of FIXTURES) {
 	for (const served of response.plays) {
 		const key = served.key;
@@ -589,7 +588,7 @@ for (const { horizon, response } of FIXTURES) {
 				// E5, the equation that survives every branch of the row including the
 				// exempt one, and the one the D5 regression broke: a `getChaos` built
 				// from `roi` instead of `expectedRoi` fails here on every corpus row
-				// whose two ROI figures differ, which is all sixteen.
+				// whose two ROI figures differ, which is all nineteen.
 				const ledger = runLedger(play(), rate);
 
 				expect(ledger?.getChaos).toBe(ledger!.investmentChaos + ledger!.expectedRoiChaos);
@@ -760,13 +759,10 @@ for (const { horizon, response } of FIXTURES) {
 				// explicit that no rule makes them equal — they coincide only where a
 				// market's lot happens to land on the flip count.
 				//
-				// The corpus carries BOTH arms, which is why this is stated as an
-				// equivalence rather than as a divergence: the clean flip posts one at a
-				// time and needs one exchange to clear the target, so its two figures ARE
-				// equal, while eight other rows diverge. A `moneyColumns` re-multiplied by
-				// the flip count would make the two equal everywhere and fail on those
-				// eight; a `worthwhileScale.gain` re-based on the posting would fail on
-				// them too.
+				// Stated as an equivalence because a coincidence is legal but arranged
+				// by no rule (`docs/CURRENCY-EXCHANGE-ROW-INVARIANT.md:144`). Every corpus
+				// row with a run diverges, so a `moneyColumns` re-multiplied by the flip
+				// count, or a `worthwhileScale.gain` re-based on the posting, fails here.
 				const p = play();
 				const run = worthwhileScale(p);
 				if (run === null) {
@@ -774,8 +770,13 @@ for (const { horizon, response } of FIXTURES) {
 					return;
 				}
 
-				// Go's exchange.ScaleTargetChaos is 100.
-				expect(run.flips).toBe(Math.ceil(100 / p.expectedRoi));
+				// F is served, not derived here: the run is a whole number of the
+				// market's execution lots (POE-489), pinned on the Go side by
+				// `TestKeepCritical_LotRunCostBoundaries` (internal/exchange/
+				// plays_display_test.go). This side holds E8 as the doc states it
+				// (`docs/CURRENCY-EXCHANGE-ROW-INVARIANT.md:218-220`): the run's gain is
+				// `expectedRoi · F`, and F equals N by no rule (`:144`).
+				expect(run.gain).toBe(p.expectedRoi * run.flips);
 				expect(moneyColumns(p).expectedRoi).toBe(p.expectedRoi * posting.units);
 				expect(run.gain === moneyColumns(p).expectedRoi).toBe(run.flips === posting.units);
 			});
@@ -799,15 +800,14 @@ for (const { horizon, response } of FIXTURES) {
 }
 
 describe('row closure — the corpus’s own coverage', () => {
-	it('carries rows on both sides of the run/posting divergence', () => {
-		// The guard that keeps E8's equivalence from being vacuous. It is asserted as
-		// `(gain === column) === (flips === units)`, which passes trivially if every
-		// row lands on one arm — so the corpus is held to carrying both.
+	it('carries rows whose run diverges from their posting', () => {
+		// The guard that keeps E8's equivalence from being vacuous on its divergence
+		// arm. No coincide-arm guard: F equals N by no rule
+		// (`docs/CURRENCY-EXCHANGE-ROW-INVARIANT.md:144`), so the corpus need not carry one.
 		const withRun = RECENT.plays.filter((p) => worthwhileScale(p) !== null);
-		const coincide = withRun.filter((p) => worthwhileScale(p)!.flips === POSTINGS[p.key].units);
+		const diverge = withRun.filter((p) => worthwhileScale(p)!.flips !== POSTINGS[p.key].units);
 
-		expect(coincide.length).toBeGreaterThan(0);
-		expect(withRun.length - coincide.length).toBeGreaterThan(0);
+		expect(diverge.length).toBeGreaterThan(0);
 	});
 
 	it('carries a row whose two ROI readings have OPPOSITE signs', () => {

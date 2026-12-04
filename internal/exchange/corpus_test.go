@@ -1329,7 +1329,10 @@ func TestCorpus_wireGolden(t *testing.T) {
 	// handler adds around them is an envelope (lastUpdated/warm/mode/count/
 	// categories) and six display fields per leg (itemName/itemIcon/itemCategory
 	// and their quote twins). Those are the transport layer's, and the handler
-	// package cannot be imported from here — it imports this one.
+	// package cannot be imported from here — it imports this one. Each play also
+	// carries the `display` the served path stores with it, filled by the same
+	// Decorate call (repository.go playRow), so a change to Decorate's output
+	// fails here until the fixtures are regenerated.
 	//
 	// The fixture is REGENERATED, never hand-edited:
 	//
@@ -1340,7 +1343,7 @@ func TestCorpus_wireGolden(t *testing.T) {
 	// produced them.
 	for _, horizon := range []Horizon{HorizonRecent, HorizonDay} {
 		t.Run(string(horizon), func(t *testing.T) {
-			got := marshalWire(t, corpusResult(t, horizon))
+			got := marshalWire(t, decorated(corpusResult(t, horizon)))
 			path := wireGoldenPath(horizon)
 
 			if *updateWireGolden {
@@ -1388,6 +1391,16 @@ func TestCorpus_shuffledFeedOrder_producesTheSameWireBytes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// decorated returns result with every play passed through Decorate, as served.
+func decorated(result Result) Result {
+	plays := make([]Play, len(result.Plays))
+	for i, play := range result.Plays {
+		plays[i] = Decorate(play)
+	}
+	result.Plays = plays
+	return result
 }
 
 // marshalWire renders a Result the way the fixtures carry it: indented, with a
