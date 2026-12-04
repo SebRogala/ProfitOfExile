@@ -3,6 +3,7 @@ package lab
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -50,14 +51,45 @@ func (r *LayoutRepository) SaveLayout(ctx context.Context, difficulty string, da
 	return tag.RowsAffected() > 0, nil
 }
 
-// UpdateLayout replaces an existing layout for the given difficulty+date.
-func (r *LayoutRepository) UpdateLayout(ctx context.Context, difficulty string, date string, layout json.RawMessage) error {
-	_, err := r.pool.Exec(ctx,
-		`UPDATE lab_layouts SET layout = $3 WHERE difficulty = $1 AND date = $2`,
-		difficulty, date, layout,
-	)
+// ErrLayoutNotFound reports that no layout exists for the requested difficulty and date.
+var ErrLayoutNotFound = errors.New("lab layout repo: layout not found")
+
+// EditLayout reads the layout for the given difficulty+date under a row lock,
+// applies edit and writes the result back in one transaction, so concurrent
+// edits of the same layout serialize instead of overwriting each other.
+// An error from edit is returned unchanged and nothing is written.
+func (r *LayoutRepository) EditLayout(ctx context.Context, difficulty, date string, edit func(json.RawMessage) (json.RawMessage, error)) error {
+	tx, err := r.pool.Begin(ctx)
 	if err != nil {
+		return fmt.Errorf("lab layout repo: begin edit: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var layout json.RawMessage
+	err = tx.QueryRow(ctx,
+		`SELECT layout FROM lab_layouts WHERE difficulty = $1 AND date = $2 FOR UPDATE`,
+		difficulty, date,
+	).Scan(&layout)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrLayoutNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lab layout repo: lock layout: %w", err)
+	}
+
+	updated, err := edit(layout)
+	if err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE lab_layouts SET layout = $3 WHERE difficulty = $1 AND date = $2`,
+		difficulty, date, updated,
+	); err != nil {
 		return fmt.Errorf("lab layout repo: update layout: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("lab layout repo: commit edit: %w", err)
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -140,17 +141,9 @@ func PatchRoom(repo *lab.LayoutRepository, pub mercure.Publisher) http.HandlerFu
 		roomId := chi.URLParam(r, "roomId")
 
 		today := time.Now().UTC().Format("2006-01-02")
-		layoutJSON, err := repo.GetLayout(r.Context(), difficulty, today)
-		if err != nil {
-			slog.Error("patch room: get layout failed", "error", err)
-			http.Error(w, `{"error":"query failed"}`, http.StatusInternalServerError)
-			return
-		}
-		if layoutJSON == nil {
-			jsonError(w, http.StatusNotFound, "no layout for today")
-			return
-		}
 
+		// The body is decoded before the row lock is taken; its error is
+		// reported inside the edit so a missing layout still answers 404 first.
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
 		type patchRequest struct {
 			AreaCode      *string           `json:"areacode,omitempty"`
@@ -159,59 +152,77 @@ func PatchRoom(repo *lab.LayoutRepository, pub mercure.Publisher) http.HandlerFu
 			Exits         map[string]string `json:"exits,omitempty"`
 		}
 		var patch patchRequest
-		if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-			jsonError(w, http.StatusBadRequest, "invalid JSON body")
-			return
-		}
+		decodeErr := json.NewDecoder(r.Body).Decode(&patch)
 
-		// Parse layout, find room, apply patch
-		var layout lab.LabLayout
-		if err := json.Unmarshal(layoutJSON, &layout); err != nil {
-			slog.Error("patch room: unmarshal layout failed", "error", err)
-			http.Error(w, `{"error":"corrupt layout"}`, http.StatusInternalServerError)
-			return
-		}
-
-		found := false
-		for i := range layout.Rooms {
-			if layout.Rooms[i].ID == roomId {
-				if patch.Exits != nil {
-					if err := lab.RelabelExits(&layout.Rooms[i], patch.Exits); err != nil {
-						jsonError(w, http.StatusBadRequest, err.Error())
-						return
-					}
-				}
-				if patch.AreaCode != nil {
-					layout.Rooms[i].AreaCode = *patch.AreaCode
-				}
-				if patch.Contents != nil {
-					layout.Rooms[i].Contents = patch.Contents
-				}
-				if patch.SecretPassage != nil {
-					lab.SetSecretPassage(&layout, &layout.Rooms[i], *patch.SecretPassage)
-				}
-				found = true
-				break
+		editRan := false
+		err := repo.EditLayout(r.Context(), difficulty, today, func(layoutJSON json.RawMessage) (json.RawMessage, error) {
+			editRan = true
+			if decodeErr != nil {
+				return nil, &patchRoomError{http.StatusBadRequest, "invalid JSON body"}
 			}
-		}
-		if !found {
-			jsonError(w, http.StatusNotFound, "room not found")
-			return
-		}
 
-		lab.SanitizeLayout(&layout)
-		if err := lab.ValidateLayout(&layout); err != nil {
-			jsonError(w, http.StatusBadRequest, err.Error())
-			return
-		}
+			// Parse layout, find room, apply patch
+			var layout lab.LabLayout
+			if err := json.Unmarshal(layoutJSON, &layout); err != nil {
+				slog.Error("patch room: unmarshal layout failed", "error", err)
+				return nil, &patchRoomError{http.StatusInternalServerError, "corrupt layout"}
+			}
 
-		updatedJSON, err := json.Marshal(layout)
-		if err != nil {
-			http.Error(w, `{"error":"marshal failed"}`, http.StatusInternalServerError)
-			return
-		}
+			found := false
+			for i := range layout.Rooms {
+				if layout.Rooms[i].ID == roomId {
+					if patch.Exits != nil {
+						if err := lab.RelabelExits(&layout.Rooms[i], patch.Exits); err != nil {
+							return nil, &patchRoomError{http.StatusBadRequest, err.Error()}
+						}
+					}
+					if patch.AreaCode != nil {
+						layout.Rooms[i].AreaCode = *patch.AreaCode
+					}
+					if patch.Contents != nil {
+						layout.Rooms[i].Contents = patch.Contents
+					}
+					if patch.SecretPassage != nil {
+						lab.SetSecretPassage(&layout, &layout.Rooms[i], *patch.SecretPassage)
+					}
+					found = true
+					break
+				}
+			}
+			if !found {
+				return nil, &patchRoomError{http.StatusNotFound, "room not found"}
+			}
 
-		if err := repo.UpdateLayout(r.Context(), difficulty, today, updatedJSON); err != nil {
+			lab.SanitizeLayout(&layout)
+			if err := lab.ValidateLayout(&layout); err != nil {
+				return nil, &patchRoomError{http.StatusBadRequest, err.Error()}
+			}
+
+			updatedJSON, err := json.Marshal(layout)
+			if err != nil {
+				return nil, &patchRoomError{http.StatusInternalServerError, "marshal failed"}
+			}
+			return updatedJSON, nil
+		})
+
+		var perr *patchRoomError
+		switch {
+		case err == nil:
+		case errors.Is(err, lab.ErrLayoutNotFound):
+			jsonError(w, http.StatusNotFound, "no layout for today")
+			return
+		case errors.As(err, &perr):
+			if perr.status == http.StatusInternalServerError {
+				http.Error(w, `{"error":"`+perr.message+`"}`, perr.status)
+			} else {
+				jsonError(w, perr.status, perr.message)
+			}
+			return
+		case !editRan:
+			slog.Error("patch room: get layout failed", "error", err)
+			http.Error(w, `{"error":"query failed"}`, http.StatusInternalServerError)
+			return
+		default:
 			slog.Error("patch room: update failed", "error", err)
 			http.Error(w, `{"error":"update failed"}`, http.StatusInternalServerError)
 			return
@@ -222,6 +233,15 @@ func PatchRoom(repo *lab.LayoutRepository, pub mercure.Publisher) http.HandlerFu
 		json.NewEncoder(w).Encode(map[string]string{"status": "updated"})
 	}
 }
+
+// patchRoomError carries PatchRoom's response status and message out of the
+// layout edit transaction.
+type patchRoomError struct {
+	status  int
+	message string
+}
+
+func (e *patchRoomError) Error() string { return e.message }
 
 func isValidDifficulty(d string) bool {
 	switch strings.ToLower(d) {
