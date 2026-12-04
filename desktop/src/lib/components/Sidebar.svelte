@@ -5,7 +5,6 @@
 		hasFeature,
 		MERC_FEATURE,
 		EXCHANGE_FEATURE,
-		TEMPLE_FEATURE,
 		BETA_FEATURE
 	} from '$lib/stores/entitlements.svelte';
 
@@ -32,22 +31,18 @@
 
 	/**
 	 * The feature a module's controls are hidden behind, when it has one
-	 * (POE-203). A module absent from this map is visible to every device; the
-	 * two listed here are visible only where the server granted the named
-	 * feature. The Currency Exchange has no module — it runs on the server — so
+	 * (POE-203). A module absent from this map, such as the Temple reader, is
+	 * visible to every device; the ones listed here are visible only where the
+	 * server granted the named feature. The Currency Exchange has no module — it runs on the server — so
 	 * it is gated at its nav entry only.
 	 */
 	const MODULE_FEATURES: Record<string, string> = {
 		mercenary: MERC_FEATURE,
-		temple: TEMPLE_FEATURE,
 		boss_loot: BETA_FEATURE,
 	};
 
 	/** Whether this device may see the Mercenaries page and the Merc OCR switch. */
 	const mercGranted = $derived(hasFeature(MERC_FEATURE));
-
-	/** Whether this device may see the Temple page and the Temple reader switch. */
-	const templeGranted = $derived(hasFeature(TEMPLE_FEATURE));
 
 	/** Whether this device may see the Currency Exchange page. */
 	const exchangeGranted = $derived(hasFeature(EXCHANGE_FEATURE));
@@ -123,18 +118,17 @@
 		<button class="collapsed-item" class:active={currentPath === '/'} title="Lab Farming" onclick={() => nav.go('/')}>
 			<img src="/lab-icon.png" alt="Lab" class="lab-icon" />
 		</button>
-		<!-- Outside the DEV block on purpose: these three ship — to the devices
-		     the server granted `merc` / `temple` / `exchange` (POE-203). -->
+		<!-- Outside the DEV block on purpose: these ship — Temple to every device
+		     (POE-549), Mercenaries / Exchange to the devices the server granted
+		     `merc` / `exchange` (POE-203). -->
 		{#if mercGranted}
 			<button class="collapsed-item" class:active={currentPath === '/mercenaries'} title="Mercenaries" onclick={() => nav.go('/mercenaries')}>
 				<img src="/mercenaries-icon.png" alt="Mercenaries" class="rail-icon" />
 			</button>
 		{/if}
-		{#if templeGranted}
-			<button class="collapsed-item" class:active={currentPath === '/temple'} title="Temple of Atzoatl" onclick={() => nav.go('/temple')}>
-				<img src="/temple-icon.png" alt="Temple" class="rail-icon" />
-			</button>
-		{/if}
+		<button class="collapsed-item" class:active={currentPath === '/temple'} title="Temple of Atzoatl" onclick={() => nav.go('/temple')}>
+			<img src="/temple-icon.png" alt="Temple" class="rail-icon" />
+		</button>
 		{#if exchangeGranted}
 			<button class="collapsed-item" class:active={currentPath === '/currency-exchange'} title="Currency Exchange Flipping" onclick={() => nav.go('/currency-exchange')}>
 				<img src="/currency-exchange-icon.png" alt="Currency Exchange Flipping" class="rail-icon" />
@@ -230,12 +224,10 @@
 					<span>Mercenaries</span>
 				</button>
 			{/if}
-			{#if templeGranted}
-				<button class="nav-item" class:active={currentPath === '/temple'} onclick={() => nav.go('/temple')}>
-					<img src="/temple-icon.png" alt="" class="lab-icon-expanded" style="height: 18px" />
-					<span>Temple</span>
-				</button>
-			{/if}
+			<button class="nav-item" class:active={currentPath === '/temple'} onclick={() => nav.go('/temple')}>
+				<img src="/temple-icon.png" alt="" class="lab-icon-expanded" style="height: 18px" />
+				<span>Temple</span>
+			</button>
 			{#if exchangeGranted}
 				<button class="nav-item" class:active={currentPath === '/currency-exchange'} onclick={() => nav.go('/currency-exchange')}>
 					<img src="/currency-exchange-icon.png" alt="" class="lab-icon-expanded" style="height: 18px" />
