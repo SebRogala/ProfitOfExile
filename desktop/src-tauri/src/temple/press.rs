@@ -21,6 +21,7 @@ pub struct PressedFrame {
     pub reason: Option<ArmReason>,
     pub probe: Option<super::run::TempleProbe>,
     pub epoch: u64,
+    pub portal_opens: u64,
     /// The Incursion prompt arm live when the press was accepted; its read
     /// clears only that arm.
     pub prompt: Option<u64>,
@@ -29,6 +30,7 @@ pub struct PressedFrame {
 /// What the temple reader needs from the app at press time.
 pub trait PressContext {
     fn epoch(&self) -> u64 { 0 }
+    fn portal_opens(&self) -> u64 { 0 }
     fn recent(&self) -> Option<crate::read_prompt::Mechanic> { None }
     fn screen(&self) -> Option<crate::ssot::ScreenSlice> { None }
     /// The temple worker's inbox, `None` while the module is off or has no OCR
@@ -241,7 +243,7 @@ impl<C: PressContext> PendingRead<C> for TemplePending {
     }
     fn consume(self: Box<Self>, frame: Result<&Arc<Capture>, &str>, _ctx: &C) {
         let frame = frame.map(Arc::clone).map_err(str::to_string);
-        if self.tx.send(PressedFrame { frame, reason: self.reason, prompt: self.prompt, probe: self.probe, epoch: self.epoch }).is_err() {
+        if self.tx.send(PressedFrame { frame, reason: self.reason, prompt: self.prompt, probe: self.probe, epoch: self.epoch, portal_opens: 0 }).is_err() {
             log::warn!("temple: read worker gone, pressed frame dropped");
         }
     }
@@ -274,8 +276,13 @@ mod tests {
         /// Stands in for a Recalibrate completing after the sweep's generation
         /// check and before the bank takes the screen lock.
         recalibrate_at_bank: Mutex<bool>,
+        /// The trigger's portal-line count (POE-550).
+        portal: std::sync::atomic::AtomicU64,
     }
     impl PressContext for World {
+        fn portal_opens(&self) -> u64 {
+            self.portal.load(std::sync::atomic::Ordering::SeqCst)
+        }
         fn screen(&self) -> Option<crate::ssot::ScreenSlice> {
             *self.slot.lock().unwrap()
         }
@@ -351,7 +358,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         (World { sender: Mutex::new(Some(tx)), arm: Mutex::new(arm), prompt: Mutex::new(None),
             slot: Mutex::new(Some(slice_1080(None))), replaced_by: Mutex::new(None),
-            sweep: Mutex::new(None), rearm: Mutex::new(0), rearm_during_sweep: Mutex::new(None), sweeping: Mutex::new(false), recalibrate_at_bank: Mutex::new(false) }, rx)
+            sweep: Mutex::new(None), rearm: Mutex::new(0), rearm_during_sweep: Mutex::new(None), sweeping: Mutex::new(false), recalibrate_at_bank: Mutex::new(false), portal: std::sync::atomic::AtomicU64::new(0) }, rx)
     }
 
     #[test]
@@ -362,6 +369,87 @@ mod tests {
         *world.prompt.lock().unwrap() = Some(5);
         crate::read_hotkey::dispatch_press(armed, &world, &mut |_| {}, &mut || Ok(capture(1)), &mut |_| true);
         assert_eq!(rx.try_recv().unwrap().prompt, Some(4));
+    }
+
+    mod keep_critical_portal {
+        use super::*;
+        use crate::temple::lattice::Slot;
+        use crate::temple::market::MarketInput;
+        use crate::temple::preset::{self, Preset, TempleCustomSettings};
+        use crate::temple::run::{self, verdict};
+        use crate::temple::slice::{fixture_layout, fixture_read, TempleSettings, TempleSlice, TempleStatus};
+        use crate::temple::trigger;
+        use std::sync::atomic::Ordering::SeqCst;
+
+        const NOW: u64 = 1_756_800_000_000;
+
+        fn board(current: Slot, doors: &[(Slot, Slot)], read_at: u64) -> TempleSlice {
+            let settings = TempleSettings::default();
+            let valuation = preset::value_table(Preset::Default, &TempleCustomSettings::default(), &MarketInput::none());
+            verdict(&fixture_read(fixture_layout(Some(current), doors, &[])), &[], &settings, &valuation, &MarketInput::none(), read_at)
+        }
+
+        fn diamond(slice: &TempleSlice) -> Option<&crate::temple::slice::DiamondView> {
+            slice.layout.as_ref().and_then(|layout| layout.diamond.as_ref())
+        }
+
+        // POE-550: a press prepared before Alva's portal line, landing after
+        // it, keeps its advice and layout but not the board status; a press
+        // prepared after the line brings the comparator back. Silent
+        // consequences: without the guard the stale read re-raises the
+        // comparator inside the temple; a guard that cancelled the read would
+        // leave the diamond on the older read; a generation captured at consume
+        // instead of prepare would make the stale press look fresh; a constant
+        // generation in `consume` would make every later press look stale, so
+        // the comparator would never return.
+        #[test]
+        fn keep_critical_poe_550_a_press_from_before_the_portal_lands_its_advice_without_the_board() {
+            let (world, rx) = world(armed(ArmReason::TempleArea));
+            let a = board(Slot::B0, &[(Slot::B0, Slot::C1)], NOW - 10_000);
+            let b = board(Slot::C1, &[(Slot::B0, Slot::C1), (Slot::C1, Slot::D1)], NOW + 1_000);
+            assert_ne!(b.layout, a.layout, "fixture: B is another board");
+            assert!(diamond(&b).is_some(), "fixture: B carries a diamond");
+            assert_ne!(diamond(&b), diamond(&a), "fixture: B's diamond differs from A's");
+            assert!(b.advice.is_some() && b.advice != a.advice, "fixture: B carries its own advice");
+            let mut slice = a.clone();
+
+            let queued = crate::read_hotkey::prepare_press(Press { cursor: None }, Default::default(), &[&TEMPLE_READER], &world);
+            let when = {
+                use chrono::TimeZone;
+                chrono::Local.timestamp_millis_opt(NOW as i64).single().expect("a plain local hour")
+            };
+            let start = format!("{} 105432578 cffb0716 [INFO Client 12345] Alva, Master Explorer: Time to go.", when.format("%Y/%m/%d %H:%M:%S"));
+            let start = start.as_str();
+            let event = trigger::classify(start, NOW).expect("a START line");
+            let transition = trigger::apply_line(&mut trigger::ArmState::default(), start, NOW);
+            trigger::fold_line(&mut slice, start, event, transition, NOW, &world.portal);
+            crate::read_hotkey::dispatch_press(queued, &world, &mut |_| {}, &mut || Ok(capture(1)), &mut |_| true);
+            let pressed = rx.try_recv().unwrap();
+
+            run::land_anchored(&mut slice, pressed.portal_opens, world.portal.load(SeqCst));
+            assert_eq!(slice.status, TempleStatus::PanelNotVisible, "a stale press anchors no board");
+            run::land_read(&mut slice, b.clone(), pressed.portal_opens, world.portal.load(SeqCst));
+            assert_eq!(slice.status, TempleStatus::PanelNotVisible, "a stale read lands without the board");
+            assert_eq!(slice.advice, b.advice, "the stale read's advice lands");
+            assert_ne!(slice.advice, a.advice, "the older advice is replaced");
+            assert_eq!(slice.layout, b.layout, "the stale read's layout (diamond) lands");
+            assert_eq!(slice.last_read_at, Some(NOW + 1_000), "the stale read's stamp lands");
+
+            let c = board(Slot::B0, &[(Slot::B0, Slot::C1)], NOW + 2_000);
+            let fresh = crate::read_hotkey::prepare_press(Press { cursor: None }, Default::default(), &[&TEMPLE_READER], &world);
+            crate::read_hotkey::dispatch_press(fresh, &world, &mut |_| {}, &mut || Ok(capture(1)), &mut |_| true);
+            let pressed = rx.try_recv().unwrap();
+            assert_eq!(pressed.portal_opens, world.portal.load(SeqCst), "the frame carries the count live at prepare");
+
+            run::land_anchored(&mut slice, pressed.portal_opens, world.portal.load(SeqCst));
+            assert_eq!(slice.status, TempleStatus::Reading, "a fresh press anchors the board");
+            run::land_read(&mut slice, c.clone(), pressed.portal_opens, world.portal.load(SeqCst));
+            assert_eq!(slice.status, TempleStatus::Read, "a fresh read brings the comparator back");
+            assert!(c.advice.is_some() && c.advice != b.advice, "fixture: C's advice differs from B's");
+            assert_eq!(slice.advice, c.advice, "the fresh read's advice");
+            assert_eq!(slice.layout, c.layout, "the fresh read's layout");
+            assert_eq!(slice.last_read_at, Some(NOW + 2_000), "the fresh read's stamp");
+        }
     }
 
     fn capture(monitor_id: u32) -> Capture {
@@ -491,7 +579,7 @@ mod tests {
     // ------------------------------------------------- the worker's receive --
 
     fn frame(monitor_id: u32) -> PressedFrame {
-        PressedFrame { frame: Ok(Arc::new(capture(monitor_id))), reason: Some(ArmReason::AlvaStart), prompt: None, probe: None, epoch: 0 }
+        PressedFrame { frame: Ok(Arc::new(capture(monitor_id))), reason: Some(ArmReason::AlvaStart), prompt: None, probe: None, epoch: 0, portal_opens: 0 }
     }
 
     fn drain(rx: &Receiver<PressedFrame>, stop: &dyn Fn() -> bool) -> Vec<Result<u32, String>> {
@@ -522,7 +610,7 @@ mod tests {
     #[test]
     fn a_grab_error_is_read_once_as_the_error() {
         let (tx, rx) = mpsc::channel();
-        tx.send(PressedFrame { frame: Err("no monitor".to_string()), reason: Some(ArmReason::AlvaStart), prompt: None, probe: None, epoch: 0 }).unwrap();
+        tx.send(PressedFrame { frame: Err("no monitor".to_string()), reason: Some(ArmReason::AlvaStart), prompt: None, probe: None, epoch: 0, portal_opens: 0 }).unwrap();
         drop(tx);
 
         assert_eq!(drain(&rx, &|| false), vec![Err("no monitor".to_string())]);

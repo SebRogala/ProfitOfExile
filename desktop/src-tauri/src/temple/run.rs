@@ -1037,6 +1037,12 @@ pub fn apply_anchored(slice: &mut TempleSlice, retry: bool) {
     slice.read_retry = retry && slice.status == TempleStatus::Reading;
 }
 
+/// An anchored press landed on the slice (POE-550).
+pub fn land_anchored(_slice: &mut TempleSlice, _pressed_portal: u64, _portal_now: u64) {}
+
+/// A press's projected read landed on the slice (POE-550).
+pub fn land_read(_slice: &mut TempleSlice, _projected: TempleSlice, _pressed_portal: u64, _portal_now: u64) {}
+
 /// Recognition evidence retained until the selected worker consumes this frame.
 #[derive(Debug, Clone, Copy)]
 pub struct TempleProbe {

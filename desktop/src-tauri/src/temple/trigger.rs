@@ -762,6 +762,25 @@ pub fn arm_state(app: &AppHandle) -> ArmState {
     arm
 }
 
+/// What one classified line did to the slice (POE-550).
+#[derive(Debug, Default, PartialEq)]
+pub struct LineFold {
+    pub moved: Option<bool>,
+    pub ended: Option<AdviceEnd>,
+}
+
+/// One classified line folded into the slice (POE-550).
+pub fn fold_line(
+    _slice: &mut super::slice::TempleSlice,
+    _line: &str,
+    _event: LineEvent,
+    _transition: Transition,
+    _now_ms: u64,
+    _portal_opens: &std::sync::atomic::AtomicU64,
+) -> LineFold {
+    LineFold::default()
+}
+
 /// The Client.txt seam: one line in, the arm state maybe moved.
 ///
 /// Wired as a third call in the app's ONE Client.txt consumer (`lib.rs`) — the
@@ -1582,6 +1601,93 @@ mod tests {
 
     mod keep_regression {
         use super::*;
+        use crate::temple::lattice::Slot;
+        use crate::temple::market::MarketInput;
+        use crate::temple::preset::{self, Preset, TempleCustomSettings};
+        use crate::temple::run::{land_anchored, land_read, verdict};
+        use crate::temple::slice::{fixture_layout, fixture_read, TempleSettings, TempleSlice, TempleStatus};
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+
+        /// A board read (current room B0, one door to C1) projected through the
+        /// production verdict: status `Read`, an advice and a door diamond.
+        fn board_read(read_at: u64) -> TempleSlice {
+            let settings = TempleSettings::default();
+            let valuation = preset::value_table(Preset::Default, &TempleCustomSettings::default(), &MarketInput::none());
+            verdict(
+                &fixture_read(fixture_layout(Some(Slot::B0), &[(Slot::B0, Slot::C1)], &[])),
+                &[],
+                &settings,
+                &valuation,
+                &MarketInput::none(),
+                read_at,
+            )
+        }
+
+        fn has_diamond(slice: &TempleSlice) -> bool {
+            slice.layout.as_ref().and_then(|layout| layout.diamond.as_ref()).is_some()
+        }
+
+        /// Folds `line` the way `on_client_line` does: `apply_line` for the
+        /// transition, then the slice fold.
+        fn fold(arm: &mut ArmState, slice: &mut TempleSlice, line: &str, at: u64, portal_opens: &AtomicU64) -> LineFold {
+            let event = classify(line, at).expect("a classified line");
+            let transition = apply_line(arm, line, at);
+            fold_line(slice, line, event, transition, at, portal_opens)
+        }
+
+        // POE-550, Operator-reported: Alva's portal line left the room
+        // comparator up. The START takes the board status off the comparator
+        // and keeps the advice, layout and read stamp: a START that also
+        // cleared the advice would drop the door diamond (view.ts
+        // `overlayShowsDoors`) for the whole temple run with no error. The
+        // comparator stays down through the temple entry and the banter, and
+        // only the next press brings it back.
+        #[test]
+        fn keep_regression_poe_550_portal_line_hides_the_comparator_until_the_next_press() {
+            let a = board_read(NOW - 10_000);
+            assert_eq!(a.status, TempleStatus::Read, "fixture: a read board");
+            assert!(a.advice.is_some(), "fixture: the read carries an advice");
+            assert!(has_diamond(&a), "fixture: the read carries a door diamond");
+
+            for status in [TempleStatus::Reading, TempleStatus::Read, TempleStatus::NoCurrentRoom] {
+                let mut slice = TempleSlice { status, ..a.clone() };
+                let portal_opens = AtomicU64::new(0);
+                fold(&mut ArmState::default(), &mut slice, &alva_start(NOW - 5_000), NOW - 5_000, &portal_opens);
+
+                assert_eq!(slice.status, TempleStatus::PanelNotVisible, "START over {status:?}");
+                assert_eq!(slice.advice, a.advice, "START over {status:?} keeps the advice");
+                assert_eq!(slice.layout, a.layout, "START over {status:?} keeps the layout");
+                assert_eq!(slice.last_read_at, a.last_read_at, "START over {status:?} keeps the read stamp");
+            }
+
+            for phrase in START_PHRASES {
+                let mut slice = a.clone();
+                let mut arm = ArmState::default();
+                let portal_opens = AtomicU64::new(0);
+                let steps = [
+                    (stamped(NOW - 5_000, &format!("Alva, Master Explorer: {phrase}")), NOW - 5_000),
+                    (temple_line(NOW - 2_000), NOW - 2_000),
+                    (stamped(NOW, "Alva, Master Explorer: At last... Atzoatl."), NOW),
+                ];
+                for (line, at) in &steps {
+                    fold(&mut arm, &mut slice, line, *at, &portal_opens);
+
+                    assert_eq!(slice.status, TempleStatus::PanelNotVisible, "{phrase:?} walk: {line}");
+                    assert_eq!(slice.advice, a.advice, "{phrase:?} walk keeps the advice: {line}");
+                    assert_eq!(slice.layout, a.layout, "{phrase:?} walk keeps the layout: {line}");
+                    assert_eq!(slice.last_read_at, a.last_read_at, "{phrase:?} walk keeps the read stamp: {line}");
+                }
+
+                let pressed = portal_opens.load(SeqCst);
+                land_anchored(&mut slice, pressed, portal_opens.load(SeqCst));
+                assert_eq!(slice.status, TempleStatus::Reading, "{phrase:?}: a fresh press anchors a board");
+
+                land_read(&mut slice, board_read(NOW + 1_000), pressed, portal_opens.load(SeqCst));
+                assert_eq!(slice.status, TempleStatus::Read, "{phrase:?}: the fresh read brings the comparator back");
+                assert!(slice.advice.is_some(), "{phrase:?}: the fresh read carries its advice");
+                assert_eq!(slice.last_read_at, Some(NOW + 1_000), "{phrase:?}: the fresh read's stamp");
+            }
+        }
 
         // POE-460, Operator-reported: inside the temple, Alva's banter after a
         // read took the door diamond down. Here the read is taken in the
@@ -1632,6 +1738,25 @@ mod tests {
 
                 assert_eq!(transition, expected_transition, "{name}");
                 assert_eq!(advice_end(&closing, read, NOW, transition), Some(expected_end), "{name}");
+
+                // POE-550: the same clear through the slice fold. A fold that
+                // dropped `clear_advice` would leave the door diamond drawn on
+                // stale advice after a zone change or `Good job.` with no error.
+                let a = board_read(NOW - 10_000);
+                assert_eq!(a.last_read_at, read, "{name}: fixture read stamp");
+                let mut slice = a.clone();
+                assert!(slice.advice.is_some(), "{name}: fixture advice");
+                assert!(has_diamond(&slice), "{name}: fixture diamond");
+                let event = classify(&closing, NOW).expect("a classified closing line");
+                let portal_opens = AtomicU64::new(0);
+
+                let folded = fold_line(&mut slice, &closing, event, transition, NOW, &portal_opens);
+
+                assert_eq!(folded.ended, Some(expected_end), "{name}: the fold ends the advice");
+                assert!(slice.advice.is_none(), "{name}: the advice is cleared");
+                assert!(slice.mode.is_none(), "{name}: the mode is cleared");
+                assert_eq!(slice.layout, a.layout, "{name}: the layout is kept");
+                assert_eq!(slice.last_read_at, a.last_read_at, "{name}: the read stamp is kept");
             }
         }
     }
