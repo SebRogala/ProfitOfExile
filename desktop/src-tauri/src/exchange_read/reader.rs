@@ -466,13 +466,7 @@ mod tests {
         fn a_refusal_line_carries_each_top_row_ocr_line_box_and_the_crop_size() {
             let logs = no_colon_refusal_log();
             let [line] = logs.as_slice() else { panic!("expected exactly one diagnostic line, got {logs:?}") };
-            assert!(line.starts_with(NO_COLON_PREFIX), "prefix changed: {line:?}");
-            let mut rest = &line[NO_COLON_PREFIX.len()..];
-            for want in ["\"112\"", "10", "30", "\"112\"", "120", "30"] {
-                let at = rest.find(want).unwrap_or_else(|| panic!("{want} missing in join order after the prefix: {line:?}"));
-                rest = &rest[at + want.len()..];
-            }
-            assert!(line[NO_COLON_PREFIX.len()..].contains("197x26"), "crop size 197x26 missing after the prefix: {line:?}");
+            assert_eq!(line, &format!("{NO_COLON_PREFIX} lines=[\"112\"@10+30, \"112\"@120+30] crop=197x26"), "whole line: {line:?}");
         }
     }
 }
