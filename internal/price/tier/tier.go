@@ -671,3 +671,9 @@ func Of(price float64, b Boundaries) string {
 	}
 	return names[len(names)-1]
 }
+
+// GlossRatios returns the ratios that the client tier glosses restate
+// (HIGH, MID-HIGH, MID, FLOOR and the tier-change margin).
+func GlossRatios() (high, midHigh, mid, floor, changeMargin float64) {
+	return highRatio, midHighRatio, midRatio, floorTopRatio, tierChangeMargin
+}
