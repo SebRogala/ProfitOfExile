@@ -112,6 +112,31 @@ tier does not promote a proposal or restore a superseded clause.
 - [Temple advisor feedback investigation — 2026-10-23](history/2026-10-23-temple-advisor-feedback.md) — seven reported choices, bounded fixes, verification limits and an unimplemented R4 policy proposal.
 - [Historical overlay debugging notes](history/overlay-debugging-notes.md) — preserved runtime discoveries and obsolete implementation generations; not a current recipe.
 
+## Go package READMEs
+
+Current; each README states its own "Last verified" date (POE-545).
+
+- [internal/bossloot](../internal/bossloot/README.md) — versioned, device-owned boss loot run storage, history and drop statistics behind /api/boss-loot.
+- [internal/coalesce](../internal/coalesce/README.md) — shared coalesced-rerun loop for feature recomputes.
+- [internal/collector](../internal/collector/README.md) — poe.ninja fetch, snapshot storage and Mercure notify loop run by cmd/collector.
+- [internal/db](../internal/db/README.md) — pgx pool sizing and embedded golang-migrate migrations.
+- [internal/device](../internal/device/README.md) — desktop device registry, roles and role-derived update channel and feature visibility.
+- [internal/exchange](../internal/exchange/README.md) — Currency Exchange feed ingest, plays engine and ranking, paged plays, item asset and the app-wide divine rate.
+- [internal/gemrule](../internal/gemrule/README.md) — the Heist-only gem rule shared by collector, lab and backtest queries, in Go and SQL form.
+- [internal/harvest](../internal/harvest/README.md) — Harvest Flipping read model: embedded family data, prices from exchange rows, and tiers per horizon.
+- [internal/icons](../internal/icons/README.md) — embedded icon URL maps and the persistent on-disk cache behind /api/icon/{type}/{name} and the /api/gem-icon alias.
+- [internal/lab](../internal/lab/README.md) — gem-farming analyses (transfigure, Font, Dedication, double-corruption, V2 signals), the in-memory analysis cache, and the lab layout, lab-run and Font-session repositories.
+- [internal/league](../internal/league/README.md) — league scope, advisory-lock process fences and rollover prepare/activate/wipe.
+- [internal/mercenary](../internal/mercenary/README.md) — shared merc support-icon template pool: signature format, accept rules and tombstones.
+- [internal/mercure](../internal/mercure/README.md) — the one Mercure JWT signer, the hub publisher and the shared topic constants.
+- [internal/price](../internal/price/README.md) — price engine leaves: market keys and resolver, book and revisit scheduler, evidence grade, gem colours, tier algorithm.
+- [internal/ratelimit](../internal/ratelimit/README.md) — in-memory per-device token bucket for merc and boss-loot writes.
+- [internal/retention](../internal/retention/README.md) — daily two-year device-data anonymisation and device purge.
+- [internal/server](../internal/server/README.md) — chi router, HTTP handlers, middleware (access log, device identity) and the server's Mercure SSE subscriber with its league guard.
+- [internal/temple](../internal/temple/README.md) — temple market read model: room sale deltas over the floor and unique prices from the seven item feeds.
+- [internal/trade](../internal/trade/README.md) — server GGG trade gate, upstream rate limiter, league-bound lookup cache and `trade_lookups` store.
+- [internal/useragent](../internal/useragent/README.md) — the server's GGG User-Agent and build-revision resolver.
+
 ## Dated research
 
 - [PoE Trade API Research — 2026-03-16](RESEARCH-poe-trade-api.md) — historical research notes. Verify unstable API/policy facts against current official documentation before implementation.
