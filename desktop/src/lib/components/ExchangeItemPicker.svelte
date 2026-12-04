@@ -193,10 +193,10 @@
 		{/each}
 	</div>
 
-	<!-- Artboard deviation, deliberate: the artboard's two rule footnotes (Two
-	     layers; Only/Hide) and its fourth footnote (rules survive a restart) are
-	     dropped — the filter bar's Categories/Items labels carry the Only/Hide
-	     tooltip that states them (POE-493). -->
+	<!-- Artboard deviation, deliberate: the artboard's fourth footnote (rules
+	     survive a restart) is dropped because it is about storage, not about
+	     what the rules do. Its two rule footnotes (Two layers; Only/Hide) are
+	     dropped because the filter bar's Only/Hide tooltip states them (POE-493). -->
 	<div class="footnotes">
 		<span>An item matches in either role: the thing traded, or the currency it is quoted in.</span>
 	</div>
