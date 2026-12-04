@@ -208,29 +208,26 @@ func TestPatchRoom_keep_regression_concurrent_patches_on_different_rooms_both_pe
 	if err != nil {
 		t.Fatal(err)
 	}
+	released := false
+	release := func() error {
+		if released {
+			return nil
+		}
+		released = true
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return lockTx.Rollback(ctx)
+	}
 	var held json.RawMessage
 	if err := lockTx.QueryRow(lockCtx, `SELECT layout FROM lab_layouts WHERE difficulty = 'Normal' AND date = $1 FOR UPDATE`, today).Scan(&held); err != nil {
-		_ = lockTx.Rollback(context.Background())
+		if rbErr := release(); rbErr != nil {
+			t.Errorf("roll back the lock-holding transaction: %v", rbErr)
+		}
 		t.Fatal(err)
 	}
 
 	reqCtx, reqCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	var wg sync.WaitGroup
-	released := false
-	release := func() {
-		if !released {
-			released = true
-			_ = lockTx.Rollback(context.Background())
-		}
-	}
-	// Runs before the fixture's cleanup (LIFO), so a failure never leaves the
-	// row locked under the fixture's DELETE.
-	t.Cleanup(func() {
-		reqCancel()
-		release()
-		wg.Wait()
-	})
-
 	edits := map[string]string{"8": "c_branch", "9": "dg_quad"}
 	results := map[string]*httptest.ResponseRecorder{}
 	var mu sync.Mutex
@@ -244,25 +241,55 @@ func TestPatchRoom_keep_regression_concurrent_patches_on_different_rooms_both_pe
 			mu.Unlock()
 		}(id, code)
 	}
+	patchesDone := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(patchesDone)
+	}()
+	patchesFinished := func(timeout time.Duration) bool {
+		select {
+		case <-patchesDone:
+			return true
+		case <-time.After(timeout):
+			return false
+		}
+	}
+	// Runs before the fixture's cleanup (LIFO), so a failure never leaves the
+	// row locked under the fixture's DELETE.
+	t.Cleanup(func() {
+		reqCancel()
+		if err := release(); err != nil {
+			t.Errorf("cleanup: roll back the lock-holding transaction: %v", err)
+		}
+		if !patchesFinished(10 * time.Second) {
+			t.Error("cleanup: the concurrent PATCHes did not return within 10s of cancel and release")
+		}
+	})
 
 	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var waiting int
-		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%lab_layouts%'`).Scan(&waiting); err != nil {
+	pollCtx, pollCancel := context.WithDeadline(context.Background(), deadline)
+	defer pollCancel()
+	for waiting := 0; ; {
+		err := pool.QueryRow(pollCtx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%lab_layouts%'`).Scan(&waiting)
+		if err != nil && pollCtx.Err() == nil {
 			t.Fatal(err)
 		}
-		if waiting >= 2 {
+		if err == nil && waiting >= 2 {
 			break
 		}
-		if time.Now().After(deadline) {
+		if pollCtx.Err() != nil || time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for both PATCHes to block on the held layout row lock (%d waiting)", waiting)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	release()
-	wg.Wait()
+	if err := release(); err != nil {
+		t.Fatalf("roll back the lock-holding transaction to release the row: %v", err)
+	}
+	if !patchesFinished(15 * time.Second) {
+		t.Fatal("timed out waiting 15s for both PATCHes to return after the row lock was released")
+	}
 
 	for id := range edits {
 		if w := results[id]; w == nil || w.Code != http.StatusOK {
