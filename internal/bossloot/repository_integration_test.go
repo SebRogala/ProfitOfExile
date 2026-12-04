@@ -557,18 +557,56 @@ func TestRepositoryOwnerGroupConcurrentNewGetsDistinctNumbers(t *testing.T) {
 	// keep:critical — duplicate numbers silently split the owner's run sequence.
 	t.Run("keep:critical", func(t *testing.T) {
 		r, pool, a, b := ownerGroupFixture(t)
-		ctx := context.Background()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		holder, err := pool.Begin(ctx)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		var submits sync.WaitGroup
+		defer func() {
+			cancel()
+			_ = holder.Rollback(context.Background())
+			submits.Wait()
+		}()
+		// SHARE permits the lookup of the latest run while blocking the insert.
+		if _, err := holder.Exec(ctx, `LOCK TABLE boss_loot_runs IN SHARE MODE`); err != nil {
+			t.Fatalf("lock boss loot runs: %v", err)
+		}
 		scope := league.Historical("Mirage")
-		start := make(chan struct{})
 		results := make(chan error, 2)
 		for _, device := range []string{a, b} {
+			submits.Add(1)
 			go func() {
-				<-start
+				defer submits.Done()
 				_, err := r.Submit(ctx, scope, device, ownerGroupNew(device))
 				results <- err
 			}()
 		}
-		close(start)
+
+		ticker := time.NewTicker(5 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			var waiting int
+			err := holder.QueryRow(ctx, `SELECT count(DISTINCT pid) FROM pg_locks
+				WHERE NOT granted AND pid <> pg_backend_pid()
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+				AND (relation = 'boss_loot_runs'::regclass OR locktype = 'advisory')`).Scan(&waiting)
+			if err != nil {
+				t.Fatalf("waiting for both concurrent submits to block: %v", err)
+			}
+			if waiting == 2 {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("waiting for both concurrent submits to block: %v", ctx.Err())
+			case <-ticker.C:
+			}
+		}
+		if err := holder.Rollback(ctx); err != nil {
+			t.Fatalf("release boss loot runs lock: %v", err)
+		}
 		for range 2 {
 			if err := <-results; err != nil {
 				t.Errorf("concurrent new run: %v", err)
