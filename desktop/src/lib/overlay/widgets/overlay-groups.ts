@@ -30,12 +30,11 @@ import { anchoredWidgetsFor, placeableWidgetsFor, type WidgetSpec } from './widg
  * Booleans rather than the feature ids themselves, so this module needs no
  * import from the entitlements rune store and the tests need no store at all.
  * `SettingsPage.svelte` supplies them from `hasFeature(MERC_FEATURE)` and
- * `hasFeature(TEMPLE_FEATURE)` — the same two answers `routes/(app)/+layout.svelte`
- * gates the Mercenaries and Temple pages and their overlays on.
+ * `hasFeature(BETA_FEATURE)` — the same answers that gate the Mercenaries and
+ * Boss loot pages. Temple is ungated (POE-549), so it has no grant here.
  */
 export interface OverlayGroupGrants {
 	merc: boolean;
-	temple: boolean;
 	beta: boolean;
 }
 
@@ -94,7 +93,7 @@ interface GroupSpec {
  * and a device without the `merc` feature never sees that module (POE-203), so
  * the whole group is left out rather than disabled. Temple's overlay is the
  * monitor and has no persisted rect of its own (POE-225 D8), so everything under
- * that heading is a widget. Read prompt is the app-level prompt window
+ * that heading is a widget; it is ungated like Lab (POE-549). Read prompt is the app-level prompt window
  * (POE-388), ungated because every mechanic arms it.
  */
 const GROUPS: readonly GroupSpec[] = [
@@ -113,7 +112,7 @@ const GROUPS: readonly GroupSpec[] = [
 	{
 		id: 'temple',
 		heading: 'Temple',
-		grant: 'temple',
+		grant: null,
 		module: TEMPLE_WINDOW_LABEL
 	},
 	{

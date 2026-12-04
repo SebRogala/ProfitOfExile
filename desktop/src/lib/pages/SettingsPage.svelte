@@ -4,7 +4,7 @@
 	import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 	import { createSettingsUpdateController } from '$lib/updater/settings-update.svelte';
 	import { store } from '$lib/stores/status.svelte';
-	import { hasFeature, MERC_FEATURE, TEMPLE_FEATURE, BETA_FEATURE } from '$lib/stores/entitlements.svelte';
+	import { hasFeature, MERC_FEATURE, BETA_FEATURE } from '$lib/stores/entitlements.svelte';
 	import { ssot, fetchSsot, setBossLootSettings, setShowAllLensFeeders } from '$lib/stores/ssot.svelte';
 	import { nav } from '$lib/stores/navigation.svelte';
 	import ReadHotkeySetting from '$lib/components/ReadHotkeySetting.svelte';
@@ -350,7 +350,7 @@
 	 * already mounted.
 	 */
 	const overlayGroupRows = $derived(
-		overlayGroups({ merc: hasFeature(MERC_FEATURE), temple: hasFeature(TEMPLE_FEATURE), beta: hasFeature(BETA_FEATURE) })
+		overlayGroups({ merc: hasFeature(MERC_FEATURE), beta: hasFeature(BETA_FEATURE) })
 	);
 	let lootLayoutError = $state('');
 	async function selectLootLayout(layout: string): Promise<void> {
@@ -577,7 +577,7 @@
 			{/if}
 
 			{#each regions.rows as row (row.key)}
-				{#if (!row.key.startsWith('temple.') || hasFeature(TEMPLE_FEATURE)) && (row.key !== 'merc.panel' || hasFeature(MERC_FEATURE))}
+				{#if row.key !== 'merc.panel' || hasFeature(MERC_FEATURE)}
 					<div class="setting-row">
 						<span class="setting-label">{row.label}</span>
 						<span class="setting-value mono">{row.value}</span>
