@@ -1,4 +1,4 @@
-//! Pixel-only gem-choice recognition, measured on the real lab fixture.
+//! Pixel-first gem-choice recognition with an OCR CONFIRM fallback, measured on the real lab fixture.
 use std::sync::OnceLock;
 use image::{DynamicImage, GenericImageView, RgbImage};
 use crate::{capture::Capture, ssot::LabPlacements};
@@ -171,8 +171,9 @@ fn probe_with_ocr(frame: &Capture, lab: &LabPlacements, templates: Templates,
     if right <= left || bottom <= 0 { return None; }
     let image = frame.image.crop_imm(left as u32, 0, (right - left) as u32, bottom as u32).to_rgb8();
     let x = x - left;
-    // KBM shows a grey CONFIRM, the controller UI an orange plate (its RB badge
-    // sits outside the template); either one at the slot-relative position counts.
+    // The KBM template is the grey CONFIRM (a selected gem's orange one is read by
+    // OCR below), the controller UI an orange plate (its RB badge sits outside the
+    // template); either one at the slot-relative position counts.
     let confirm_found = std::iter::once(&confirm).chain(controller.as_ref()).any(|template| (-margin..=margin)
         .any(|dy| (-margin..=margin).any(|dx| matches(&image, template, x + cx + dx, y + cy + dy))));
     // The Font window behind the popup grows with difficulty (Cruel lifts the
@@ -183,8 +184,10 @@ fn probe_with_ocr(frame: &Capture, lab: &LabPlacements, templates: Templates,
     // The player's frame reads "CONFIR M", so whitespace is dropped before comparing.
     let crop_left = (left + x + cx - margin).max(0);
     let crop_top = (y + cy - margin).max(0);
-    let crop_right = (left + x + cx + margin + confirm.width() as i32).min(frame.image.width() as i32);
-    let crop_bottom = (y + cy + margin + confirm.height() as i32).min(frame.image.height() as i32);
+    // Both forms read the full KBM CONFIRM area: the hovered left part cuts the word.
+    let (full_width, full_height) = (assets().1.width() as f32 * pitch / KBM_PITCH, assets().1.height() as f32 * pitch / KBM_PITCH);
+    let crop_right = (left + x + cx + margin + full_width.round() as i32).min(frame.image.width() as i32);
+    let crop_bottom = (y + cy + margin + full_height.round() as i32).min(frame.image.height() as i32);
     if crop_right <= crop_left || crop_bottom <= crop_top { return None; }
     let crop = frame.image.crop_imm(crop_left as u32, crop_top as u32,
         (crop_right - crop_left) as u32, (crop_bottom - crop_top) as u32);
