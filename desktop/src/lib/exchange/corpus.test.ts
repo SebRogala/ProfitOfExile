@@ -760,7 +760,7 @@ for (const { horizon, response } of FIXTURES) {
 				// market's lot happens to land on the flip count.
 				//
 				// Stated as an equivalence because a coincidence is legal but arranged
-				// by no rule (`docs/CURRENCY-EXCHANGE-ROW-INVARIANT.md:144`). Every corpus
+				// by no rule (`docs/CURRENCY-EXCHANGE-ROW-INVARIANT.md` §2 (Symbols, `F`)). Every corpus
 				// row with a run diverges, so a `moneyColumns` re-multiplied by the flip
 				// count, or a `worthwhileScale.gain` re-based on the posting, fails here.
 				const p = play();
@@ -774,7 +774,7 @@ for (const { horizon, response } of FIXTURES) {
 				// market's execution lots (POE-489), pinned on the Go side by
 				// `TestKeepCritical_LotRunCostBoundaries` (internal/exchange/
 				// plays_display_test.go). This side holds E8 as the doc states it
-				// (`docs/CURRENCY-EXCHANGE-ROW-INVARIANT.md:218-220`): the run's gain is
+				// (`docs/CURRENCY-EXCHANGE-ROW-INVARIANT.md` §3 (E8)): the run's gain is
 				// `expectedRoi · F`, and F equals N by no rule (`:144`).
 				expect(run.gain).toBe(p.expectedRoi * run.flips);
 				expect(moneyColumns(p).expectedRoi).toBe(p.expectedRoi * posting.units);
@@ -803,7 +803,7 @@ describe('row closure — the corpus’s own coverage', () => {
 	it('carries rows whose run diverges from their posting', () => {
 		// The guard that keeps E8's equivalence from being vacuous on its divergence
 		// arm. No coincide-arm guard: F equals N by no rule
-		// (`docs/CURRENCY-EXCHANGE-ROW-INVARIANT.md:144`), so the corpus need not carry one.
+		// (`docs/CURRENCY-EXCHANGE-ROW-INVARIANT.md` §2 (Symbols, `F`)), so the corpus need not carry one.
 		const withRun = RECENT.plays.filter((p) => worthwhileScale(p) !== null);
 		const diverge = withRun.filter((p) => worthwhileScale(p)!.flips !== POSTINGS[p.key].units);
 
