@@ -70,13 +70,9 @@ pub fn prepare(
 }
 
 impl ExchangePending {
-    fn scaled(&self, rect: [i32; 4]) -> [i32; 4] {
-        rect.map(|v| (v as f32 * self.scale).round() as i32)
-    }
-
-    fn read_crop(&mut self, frame: &crate::capture::Capture, rect: [i32; 4]) -> Result<Vec<crate::ocr::OcrLineBox>, String> {
+    fn read_crop(&mut self, frame: &crate::capture::Capture, rect: [i32; 4], record_crop: bool) -> Result<Vec<crate::ocr::OcrLineBox>, String> {
         let [px, py, _, _] = self.panel.ok_or("exchange panel unplaced")?;
-        let [dx, dy, w, h] = self.scaled(rect);
+        let [dx, dy, w, h] = rect.map(|v| (v as f32 * self.scale).round() as i32);
         let (x, y) = (px + dx, py + dy);
         if x < 0 || y < 0 || w <= 0 || h <= 0
             || i64::from(x) + i64::from(w) > i64::from(frame.image.width())
@@ -85,6 +81,7 @@ impl ExchangePending {
             return Err("exchange crop outside pressed frame".into());
         }
         let crop = frame.image.crop_imm(x as u32, y as u32, w as u32, h as u32);
+        if record_crop { self.diagnostic.crop = Some((w, h)); }
         let prepared = crate::capture::preprocess_for_ocr_rows(&crop);
         (self.ocr)(&prepared)
     }
@@ -96,17 +93,14 @@ impl ExchangePending {
             return Err(RatioUnreadable);
         }
         self.diagnostic.branch = "row-crop-ocr-error";
-        const TOP_ROW: [i32; 4] = [290, 342, 197, 26];
-        let [_, _, w, h] = self.scaled(TOP_ROW);
-        self.diagnostic.crop = Some((w, h));
-        let mut row = self.read_crop(frame, TOP_ROW).map_err(|_| RatioUnreadable)?;
+        let mut row = self.read_crop(frame, [290, 342, 197, 26], true).map_err(|_| RatioUnreadable)?;
         row.sort_by_key(|line| (line.x, line.y));
         self.diagnostic.lines = Some(row.iter().map(|line| (line.text.clone(), line.x, line.w)).collect());
         let row = row.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join(" ");
         self.diagnostic.row = Some(row.clone());
         let (ratio, stock) = ratio_and_stock(&row);
-        let mut want = self.read_crop(frame, [65, 111, 190, 28]).map_err(|_| NamesUnreadable)?;
-        let mut have = self.read_crop(frame, [565, 103, 160, 46]).map_err(|_| NamesUnreadable)?;
+        let mut want = self.read_crop(frame, [65, 111, 190, 28], false).map_err(|_| NamesUnreadable)?;
+        let mut have = self.read_crop(frame, [565, 103, 160, 46], false).map_err(|_| NamesUnreadable)?;
         want.sort_by_key(|line| (line.y, line.x));
         have.sort_by_key(|line| (line.y, line.x));
         let want: Vec<_> = want.iter().map(|line| line.text.as_str()).collect();
@@ -136,7 +130,7 @@ impl<C> crate::read_hotkey::PendingRead<C> for ExchangePending {
         )).unwrap_or_else(|| crate::ssot::screen_from_capture(frame));
         self.panel = crate::ssot::placements(&screen).exchange.map(|placement| placement.panel);
         self.scale = screen.ui_scale / crate::ssot::ui_scale_for_height(1080);
-        match self.read_crop(frame, [295, 298, 185, 21]) {
+        match self.read_crop(frame, [295, 298, 185, 21], false) {
             Ok(lines) => Ok(lines.iter().flat_map(|line| line.text.split_whitespace()).collect::<Vec<_>>().join(" ") == "COMPETING TRADES"),
             Err(_) => {
                 self.probe_error = true;
