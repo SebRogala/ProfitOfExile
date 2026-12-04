@@ -70,7 +70,13 @@ func (f *fakeRows) LoadRows(_ context.Context, _ league.Scope, from, to time.Tim
 	if f.loadErr != nil {
 		return nil, f.loadErr
 	}
-	return f.rows, nil
+	var out []exchange.StoredRow
+	for _, r := range f.rows {
+		if !r.Hour.Before(from) && r.Hour.Before(to) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeRows) setNewest(h time.Time) {
@@ -221,25 +227,97 @@ func TestRecompute_unpricedTypeKeepsItsTierFromLastSeen(t *testing.T) {
 	}
 }
 
-func TestRecompute_loadsSeventyTwoHours(t *testing.T) {
-	f := newFake(row(newest, lightningItem, exchange.ChaosID, 1, 9))
-	svc, _ := newTestService(f)
+func TestRecompute_loadSpans(t *testing.T) {
+	allPriced := make([]exchange.StoredRow, 0, len(ItemIDs()))
+	for _, id := range ItemIDs() {
+		allPriced = append(allPriced, row(newest, id, exchange.ChaosID, 1, 9))
+	}
+	tests := []struct {
+		name       string
+		rows       []exchange.StoredRow
+		wantSecond bool
+	}{
+		{"a weighted type lacks a price", []exchange.StoredRow{row(newest, lightningItem, exchange.ChaosID, 1, 9)}, true},
+		{"every weighted type is priced", allPriced, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFake(tt.rows...)
+			svc, _ := newTestService(f)
 
-	if err := svc.Recompute(context.Background()); err != nil {
-		t.Fatalf("Recompute() error = %v", err)
-	}
+			if err := svc.Recompute(context.Background()); err != nil {
+				t.Fatalf("Recompute() error = %v", err)
+			}
 
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.loads) != 1 {
-		t.Fatalf("LoadRows called %d times, want exactly 1", len(f.loads))
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			want := 1
+			if tt.wantSecond {
+				want = 2
+			}
+			if len(f.loads) != want {
+				t.Fatalf("LoadRows called %d times, want %d", len(f.loads), want)
+			}
+			first := f.loads[0]
+			if w := newest.Add(-71 * time.Hour); !first.from.Equal(w) {
+				t.Fatalf("first LoadRows from = %v, want %v (newest - 71h)", first.from, w)
+			}
+			if w := newest.Add(time.Hour); !first.to.Equal(w) {
+				t.Fatalf("first LoadRows to = %v, want %v (newest + 1h, exclusive)", first.to, w)
+			}
+			if !tt.wantSecond {
+				return
+			}
+			second := f.loads[1]
+			if w := newest.Add(-167 * time.Hour); !second.from.Equal(w) {
+				t.Fatalf("second LoadRows from = %v, want %v (newest - 167h)", second.from, w)
+			}
+			if w := newest.Add(-71 * time.Hour); !second.to.Equal(w) {
+				t.Fatalf("second LoadRows to = %v, want %v (the first load's from)", second.to, w)
+			}
+		})
 	}
-	got := f.loads[0]
-	if want := newest.Add(-71 * time.Hour); !got.from.Equal(want) {
-		t.Fatalf("LoadRows from = %v, want %v (newest - 71h)", got.from, want)
+}
+
+// keep:regression keep:critical — POE-290: silent: a type untraded for more
+// than 72 hours lost its tier slot, so the tier table misplaced its family.
+func TestRecompute_typeUntradedPastLoadSpanKeepsTierWithinSevenDays(t *testing.T) {
+	tests := []struct {
+		name       string
+		tradeHour  time.Time
+		wantTiered bool
+	}{
+		{"100h", hoursBefore(100), true},
+		// keep:happy — a trade older than 7 days leaves the type untiered.
+		{"200h", hoursBefore(200), false},
 	}
-	if want := newest.Add(time.Hour); !got.to.Equal(want) {
-		t.Fatalf("LoadRows to = %v, want %v (newest + 1h, exclusive)", got.to, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFake(
+				row(tt.tradeHour, abyssItem, exchange.ChaosID, 1, 400),
+				row(newest, lightningItem, exchange.ChaosID, 1, 9),
+			)
+			svc, cache := newTestService(f)
+
+			if err := svc.Recompute(context.Background()); err != nil {
+				t.Fatalf("Recompute() error = %v", err)
+			}
+
+			for _, h := range []exchange.Horizon{exchange.HorizonRecent, exchange.HorizonDay} {
+				s := mustWarm(t, cache, h)
+				_, tiered := s.Tiers["fossil"].ByItem[abyssItem]
+				if tiered != tt.wantTiered {
+					t.Fatalf("%s abyss tiered = %v, want %v", h, tiered, tt.wantTiered)
+				}
+				abyss := s.Items[abyssItem]
+				if abyss.Chaos != nil {
+					t.Fatalf("%s abyss Chaos = %v, want nil: the 7-day price is for tiers only", h, *abyss.Chaos)
+				}
+				if abyss.LastSeenChaos != nil {
+					t.Fatalf("%s abyss LastSeenChaos = %v, want nil: the 7-day price is for tiers only", h, *abyss.LastSeenChaos)
+				}
+			}
+		})
 	}
 }
 
