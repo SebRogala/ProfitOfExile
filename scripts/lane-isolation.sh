@@ -40,12 +40,16 @@ services=(app frontend collector desktop)
 if [[ $action == setup ]]; then
 	art_missing=0
 	for art in desktop/src-tauri/tests/fixtures/lab-gem-art desktop/src-tauri/tests/fixtures/merc-seed-art; do
+		if [[ -L $art ]]; then
+			echo "lane-isolation: $art is a symlink; not copying art into it"
+			continue
+		fi
 		found=0
 		for src in "$primary/$art"/*; do
 			[[ -f $src && ${src##*/} != README.md ]] || continue
 			found=1
 			mkdir -p "$art"
-			[[ -e $art/${src##*/} || -L $art/${src##*/} ]] || cp -p "$src" "$art/"
+			[[ -e $art/${src##*/} || -L $art/${src##*/} ]] || cp -n -p "$src" "$art/"
 		done
 		[[ $found == 1 ]] || art_missing=1
 	done
