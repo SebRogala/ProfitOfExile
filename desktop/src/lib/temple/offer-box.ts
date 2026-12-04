@@ -92,8 +92,8 @@ export interface OfferBox {
 	 *  `G` when any value term is guessed or the value is a fallback rung.
 	 *
 	 *  Kept as DATA and no longer drawn as letters. POE-277's v5 retired both
-	 *  boxed glyphs from the overlay: `F` is said by the ` · est.` its `G`
-	 *  brings, and `G` became the muted ` · est.` on the header's second
+	 *  boxed glyphs from the overlay: `F` now prints `no price` in the value
+	 *  slot and suppresses ` · est.` (POE-542), and `G` became the muted ` · est.` on the header's second
 	 *  line — so the box reads this array for that one word and prints nothing
 	 *  else from it. The page and the tests still read both letters. */
 	marks: BoxMark[];
@@ -531,7 +531,8 @@ function offerNote(state: OfferValueState, rows: OfferDriver[], content: string 
 
 /** What the value slot prints, and whether there is a chaos number behind it. */
 function offerValueText(value: RoomValueView): string {
-	// Interim (POE-368, T10/T11): a fallback box prints the rung's chaos, marked `est.`.
+	// A fallback box keeps the rung's chaos here as data; the overlay prints
+	// `no price` in its place (POE-542).
 	return offerChaos(value.total);
 }
 

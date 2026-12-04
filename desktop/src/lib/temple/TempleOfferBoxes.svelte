@@ -65,8 +65,8 @@
 	 *   right, and it is the row's one droppable part — see `bonusAmount`.
 	 * - **One value token.** `39 c ⧠G` was three visual objects for one fact.
 	 *   It is `39c` in one span; the `G` box became the muted ` · est.` on the
-	 *   header's second line and the `F` box was dropped outright, because a
-	 *   fallback value already wears ` · est.`.
+	 *   header's second line and the `F` box was dropped outright; a fallback
+	 *   box prints `no price` in the slot instead (POE-542).
 	 * - **The architect line names the block's architect, uncoloured.** It
 	 *   was the temple-mod block — Vertolka's green/red verdict on the name,
 	 *   its price and `Appears on:` word chips — until 3.30 removed the
@@ -83,8 +83,8 @@
 	 * justify a number the recommendation did not use.
 	 *
 	 * The honesty rules are the design's and are not negotiable in markup: an
-	 * unpriced item keeps its icon and reads `no price`, a board with no market
-	 * at all shows the rung's chaos marked `est.`, and
+	 * unpriced item keeps its icon and reads `no price`, a room only the fallback
+	 * ladder prices reads `no price` too (POE-542), and
 	 * nothing is ever drawn as `0c` to fill a gap. `view.ts` decides all of
 	 * those words; this file only places them.
 	 *
@@ -393,7 +393,15 @@
 	 *  boxed `G` fired on, and deliberately read off `marks` rather than
 	 *  recomputed: `view.ts` decides what "guessed" means for a whole box. */
 	function guessed(box: OfferBox): boolean {
+		if (unpriced(box)) return false;
 		return box.marks.includes('G');
+	}
+
+	/** Whether the value slot prints `no price` instead of the number: the room
+	 *  is priced only by the fallback ladder's rung, read off `marks`' `F` for
+	 *  the same reason as [`guessed`] (POE-542). */
+	function unpriced(box: OfferBox): boolean {
+		return box.marks.includes('F');
 	}
 </script>
 
@@ -490,7 +498,7 @@
 			{#if box.valueText !== null}
 				<span class="val">
 					<span class="num" class:stale={box.stale}
-						>{box.valueText}{box.value === null ? '' : 'c'}</span
+						>{unpriced(box) ? 'no price' : `${box.valueText}${box.value === null ? '' : 'c'}`}</span
 					>
 				</span>
 			{/if}
