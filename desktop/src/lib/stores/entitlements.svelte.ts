@@ -63,9 +63,6 @@ export const MERC_FEATURE = 'merc';
 /** The feature id that reveals the Currency Exchange module. */
 export const EXCHANGE_FEATURE = 'exchange';
 
-/** The feature id that reveals the Temple of Atzoatl module. */
-export const TEMPLE_FEATURE = 'temple';
-
 /** The feature id that reveals settings marked beta inside a visible module
  *  (`components/BetaGate.svelte`). Roles beta, editor and admin carry it. */
 export const BETA_FEATURE = 'beta';
