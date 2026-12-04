@@ -13,9 +13,10 @@ auto-registered. HTTP handling lives in `internal/server/middleware`
 (`DeviceMiddleware`) and `internal/server/handlers` (`DeviceMe`,
 `DeviceIdentify`).
 
-The nullable `devices.owner_id` link groups devices under one owner. Only
-admins may link devices. An unlinked device is its own group. Device
-authentication remains outside the scope of owner grouping.
+The nullable `devices.owner_id` column can associate devices with an owner.
+Under POE-359, planned behavior lets admins link devices and treats each
+unlinked device as its own group. Owner grouping is independent of device
+authentication.
 
 ## Published surface
 
