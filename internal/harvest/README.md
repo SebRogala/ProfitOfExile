@@ -46,10 +46,13 @@ anything and does not own the exchange rows; `internal/exchange` does.
 - `Cache` stays COLD while the league has no stored hour. This differs from
   `exchange.Cache`, which warms an empty league. `Recompute` leaves the cache
   untouched and does not notify on an empty league or an error.
-- One `Snapshot` per horizon holds prices and tiers from the same rows, so a
-  reader never mixes two recomputes. `Set` and `Snapshot` deep-copy.
+- One `Snapshot` per horizon holds prices and tiers from the same recompute,
+  so a reader never mixes two recomputes. `Set` and `Snapshot` deep-copy.
 - A recompute loads 72 hours (`loadSpanHours`) to cover the 24-hour horizon
-  plus the last-seen lookback.
+  plus the last-seen lookback. A weighted type with no chaos trade in those
+  hours is still tiered from its newest chaos trade within 7 days
+  (`tierLookbackHours`, POE-290); that older span is loaded only when such a
+  type exists, and its served chaos stays nil.
 - A missing price is nil, never zero. A lifeforce colour is present only when
   both its chaos and per-divine values are known.
 - `/api/harvest` defaults to the `day` horizon; the exchange plays route
