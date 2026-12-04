@@ -280,6 +280,11 @@ pub struct TempleState {
     /// An atomic for the same reason as its sibling: read once per tick, never
     /// read together with anything else.
     pub(crate) epoch: std::sync::atomic::AtomicU64,
+    /// Alva's portal lines heard (POE-550): bumped by the trigger on every
+    /// START, under the slice lock; read when a press is prepared, so a press
+    /// from before the portal lands its advice without the board. Never a
+    /// reason to look at the screen.
+    pub(crate) portal_opens: std::sync::atomic::AtomicU64,
     /// The temple read worker's inbox (POE-389): `Some` while the module thread
     /// runs with an OCR engine, `None` otherwise. The read key's
     /// [`press::TEMPLE_READER`] hands each pressed frame down it; `None` means
@@ -301,6 +306,7 @@ impl TempleState {
             rearm: std::sync::atomic::AtomicU64::new(0),
             sweep_spent: std::sync::Mutex::new(None),
             epoch: std::sync::atomic::AtomicU64::new(0),
+            portal_opens: std::sync::atomic::AtomicU64::new(0),
             press: std::sync::Mutex::new(None),
         }
     }

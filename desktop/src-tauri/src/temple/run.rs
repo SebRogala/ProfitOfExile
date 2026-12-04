@@ -284,8 +284,11 @@ pub fn next_status(prev: TempleStatus, outcome: TickOutcome) -> StatusUpdate {
     }
 }
 
-/// Fold one loop event into the slice — the only writer of
-/// [`TempleSlice::status`] outside [`slice::project`].
+/// Fold one loop event into the slice — the loop's writer of
+/// [`TempleSlice::status`]. The others are [`slice::project`], the
+/// `unavailable` stop, and Alva's portal line taking a board status down
+/// (`trigger::take_board_down`, also applied by [`land_anchored`] and
+/// [`land_read`] to a press from before that line, POE-550).
 pub fn apply_status(slice: &mut TempleSlice, outcome: TickOutcome) {
     let update = next_status(slice.status, outcome);
     slice.status = update.status;
@@ -1037,11 +1040,23 @@ pub fn apply_anchored(slice: &mut TempleSlice, retry: bool) {
     slice.read_retry = retry && slice.status == TempleStatus::Reading;
 }
 
-/// An anchored press landed on the slice (POE-550).
-pub fn land_anchored(_slice: &mut TempleSlice, _pressed_portal: u64, _portal_now: u64) {}
+/// An anchored press landed on the slice. A press prepared before Alva's
+/// portal line (`pressed_portal != portal_now`) keeps the board off (POE-550).
+pub fn land_anchored(slice: &mut TempleSlice, pressed_portal: u64, portal_now: u64) {
+    apply_anchored(slice, false);
+    if pressed_portal != portal_now {
+        super::trigger::take_board_down(slice);
+    }
+}
 
-/// A press's projected read landed on the slice (POE-550).
-pub fn land_read(_slice: &mut TempleSlice, _projected: TempleSlice, _pressed_portal: u64, _portal_now: u64) {}
+/// A press's projected read landed on the slice. A press prepared before
+/// Alva's portal line lands its advice and layout without the board (POE-550).
+pub fn land_read(slice: &mut TempleSlice, projected: TempleSlice, pressed_portal: u64, portal_now: u64) {
+    *slice = projected;
+    if pressed_portal != portal_now {
+        super::trigger::take_board_down(slice);
+    }
+}
 
 /// Recognition evidence retained until the selected worker consumes this frame.
 #[derive(Debug, Clone, Copy)]
@@ -1132,7 +1147,8 @@ fn read_press(
         app,
         format!("Temple: layout panel found (scale {:.3}, NCC {:.3})", layout.scale, layout.ncc),
     );
-    publish(app, |slice| apply_anchored(slice, false));
+    let portal_now = || app.state::<AppState>().temple_state.portal_opens.load(std::sync::atomic::Ordering::SeqCst);
+    publish(app, |slice| land_anchored(slice, pressed.portal_opens, portal_now()));
 
     // Before any crop, so a read that fails halfway still leaves its geometry.
     if let Some(line) = rois_line(&mut session.rois_said, layout.origin, layout.scale) {
@@ -1186,7 +1202,7 @@ fn read_press(
         Ok(projected) => {
             let read_at = projected.last_read_at;
             let publishing = Instant::now();
-            publish(app, |slice| *slice = projected);
+            publish(app, |slice| land_read(slice, projected, pressed.portal_opens, portal_now()));
             stages.publish = publishing.elapsed();
             crate::read_prompt::read_done(app, crate::read_prompt::Mechanic::Incursion, pressed.prompt);
             read_at

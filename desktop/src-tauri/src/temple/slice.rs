@@ -93,11 +93,13 @@ pub enum TempleStatus {
     /// The loop's resting state, and where a session spends nearly all of its
     /// time. Distinct from [`Self::PanelNotVisible`] on the axis that matters
     /// to a reader wondering why nothing is happening: `panel_not_visible` is
-    /// the module having LOOKED and seen no panel, this is the module not
+    /// the module having LOOKED and seen no panel (or Alva's portal line having
+    /// taken the board off the overlay, POE-550), this is the module not
     /// looking. See `super::trigger` for what arms it — an Alva voice line, the
     /// temple area.
     Waiting,
-    /// The loop looked and found no layout panel.
+    /// The loop looked and found no layout panel, or Alva's portal line took
+    /// the board off the overlay (POE-550).
     PanelNotVisible,
     /// A full read is in flight.
     Reading,
@@ -827,18 +829,16 @@ pub struct TempleSlice {
     /// | cycle state | this flag | [`Self::status`] | [`Self::advice`] |
     /// |---|---|---|---|
     /// | `idle` | false | anything | `None` |
-    /// | `waiting` | **true** | not a board status, or a board that predates the new start line | — |
-    /// | `reading` / `read` | false, or **true** while the board still predates the start line | `Reading` / `Read` | — |
+    /// | `waiting` | **true** | not a board status: the start line takes a board down (POE-550) | — |
+    /// | `reading` / `read` | false | `Reading` / `Read` | — |
     /// | `playing` | false | `PanelNotVisible` or stood down | `Some` |
     ///
     /// Set by [`start_cycle`] on one of the three measured START phrases and
     /// cleared by [`end_cycle`] on any other Alva line or a zone change
     /// (`super::trigger`), by [`project`] when a read completes, by
     /// `super::run::apply_status` when the loop anchors or stops looking, and
-    /// by [`TempleSlice::force_off`]. The overlay's own gate is
-    /// `view.ts::overlayShowsWaiting`, which also refuses to draw the notice
-    /// over a board — a START heard with the sheet already open must not blink
-    /// it.
+    /// by [`TempleSlice::force_off`]. The overlay draws no notice from it: the
+    /// "waiting for the temple panel" notice lives in `read_prompt` (POE-388).
     ///
     /// `serde(default)` so a payload from a build before POE-249 decodes as
     /// "not waiting" rather than failing the whole slice; the webview mirror

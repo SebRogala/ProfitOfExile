@@ -769,16 +769,64 @@ pub struct LineFold {
     pub ended: Option<AdviceEnd>,
 }
 
-/// One classified line folded into the slice (POE-550).
+/// The board statuses the room comparator shows on — the Rust twin of view.ts
+/// `OVERLAY_VISIBLE_STATUSES`. Alva's portal line moves them to
+/// `PanelNotVisible` and writes no other field, so the advice and the door
+/// diamond it drives stay (POE-550).
+pub(crate) fn take_board_down(slice: &mut super::slice::TempleSlice) {
+    use super::slice::TempleStatus;
+    if matches!(slice.status, TempleStatus::Reading | TempleStatus::Read | TempleStatus::NoCurrentRoom) {
+        slice.status = TempleStatus::PanelNotVisible;
+    }
+}
+
+/// One classified line folded into the slice (POE-550): the cycle flag, the
+/// advice clear, and on a START the portal count and the board taken down.
 pub fn fold_line(
-    _slice: &mut super::slice::TempleSlice,
-    _line: &str,
-    _event: LineEvent,
-    _transition: Transition,
-    _now_ms: u64,
-    _portal_opens: &std::sync::atomic::AtomicU64,
+    slice: &mut super::slice::TempleSlice,
+    line: &str,
+    event: LineEvent,
+    transition: Transition,
+    now_ms: u64,
+    portal_opens: &std::sync::atomic::AtomicU64,
 ) -> LineFold {
-    LineFold::default()
+    let mut fold = LineFold::default();
+    let waiting = match event {
+        LineEvent::AlvaStart => Some(true),
+        LineEvent::AlvaEnd | LineEvent::LeftArea => Some(false),
+        // The temple's own area line is inside the cycle, not a boundary of it.
+        LineEvent::EnteredTemple => None,
+    };
+    if let Some(waiting) = waiting {
+        if slice.waiting_for_panel != waiting {
+            // Read back rather than trusting the INTENT: `start_cycle`
+            // refuses an `Unavailable` slice, and a log line for a wait
+            // that was never raised is the same lie on the page one surface
+            // over.
+            let before = slice.waiting_for_panel;
+            if waiting {
+                super::slice::start_cycle(slice);
+            } else {
+                super::slice::end_cycle(slice);
+            }
+            fold.moved = (slice.waiting_for_panel != before).then_some(slice.waiting_for_panel);
+        }
+    }
+    // Its own guard, and only this one: the flag above has to be written on
+    // a START, which is exactly the state that arrives with no advice.
+    if slice.advice.is_some() {
+        if let Some(end) = advice_end(line, slice.last_read_at, now_ms, transition) {
+            fold.ended = Some(end);
+            super::slice::clear_advice(slice);
+        }
+    }
+    if event == LineEvent::AlvaStart {
+        // Under the slice lock, so a press landing checks the count and the
+        // status in one order.
+        portal_opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        take_board_down(slice);
+    }
+    fold
 }
 
 /// The Client.txt seam: one line in, the arm state maybe moved.
@@ -794,6 +842,11 @@ pub fn fold_line(
 /// two transitions this function cannot see at all — `MANUAL_ARM_GRACE_MS`
 /// running out and the cycle completing, neither of which any Client.txt line
 /// announces.
+///
+/// A START also counts the portal (`TempleState::portal_opens`) and takes a
+/// board status down to `PanelNotVisible` with the advice kept, so the room
+/// comparator hides and the door diamond stays until the next press (POE-550,
+/// [`fold_line`]).
 ///
 /// What it DOES log is the two facts the loop cannot see: the cycle beginning
 /// and ending (POE-249), and the advice being cleared (POE-248). Both are
@@ -831,43 +884,15 @@ pub fn on_client_line(app: &AppHandle, line: &str) {
             .epoch
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
-    // ONE publish for both writes: `publish` clones the slice to decide whether
-    // to emit, and two closures would clone it twice and emit twice for one
-    // line. The advice clear is decided INSIDE it so the read stamp it is
-    // compared against is the one being overwritten.
-    let waiting = match event {
-        LineEvent::AlvaStart => Some(true),
-        LineEvent::AlvaEnd | LineEvent::LeftArea => Some(false),
-        // The temple's own area line is inside the cycle, not a boundary of it.
-        LineEvent::EnteredTemple => None,
-    };
-    let mut moved = None;
-    let mut ended = None;
-    super::run::publish(app, |slice| {
-        if let Some(waiting) = waiting {
-            if slice.waiting_for_panel != waiting {
-                // Read back rather than trusting the INTENT: `start_cycle`
-                // refuses an `Unavailable` slice, and a log line for a wait
-                // that was never raised is the same lie on the page one surface
-                // over.
-                let before = slice.waiting_for_panel;
-                if waiting {
-                    super::slice::start_cycle(slice);
-                } else {
-                    super::slice::end_cycle(slice);
-                }
-                moved = (slice.waiting_for_panel != before).then_some(slice.waiting_for_panel);
-            }
-        }
-        // Its own guard, and only this one: the flag above has to be written on
-        // a START, which is exactly the state that arrives with no advice.
-        if slice.advice.is_some() {
-            if let Some(end) = advice_end(line, slice.last_read_at, now, transition) {
-                ended = Some(end);
-                super::slice::clear_advice(slice);
-            }
-        }
-    });
+    // ONE publish for every write: `publish` clones the slice to decide
+    // whether to emit, and several closures would clone it and emit once each
+    // for one line. The advice clear is decided INSIDE it so the read stamp it
+    // is compared against is the one being overwritten.
+    let state = app.state::<AppState>();
+    let portal_opens = &state.temple_state.portal_opens;
+    let mut fold = LineFold::default();
+    super::run::publish(app, |slice| fold = fold_line(slice, line, event, transition, now, portal_opens));
+    let LineFold { moved, ended } = fold;
     if let Some(waiting) = moved {
         // The ARM is not logged here — `super::run::gate_line` owns that line.
         // This one is about the cycle, which the loop cannot see.

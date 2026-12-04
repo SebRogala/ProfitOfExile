@@ -178,9 +178,9 @@ export interface DoorWidgetView {
  *
  * - the DIAMOND is `overlayShowsDoors` — the advice, which lives with the
  *   INCURSION (POE-248) — and nothing about it changes here;
- * - the LINE is the status alone: `reading` is what Rust publishes from the
- *   tick that anchors a board until that read's own projection replaces it
- *   (`temple::run::next_status`, `TickOutcome::Anchored`). A reopen of an
+ * - the LINE follows the status. Rust publishes `reading` when a fresh press
+ *   anchors a board; the read's projection or Alva's portal line (POE-550)
+ *   takes it down (`temple::run::next_status`, `TickOutcome::Anchored`). A reopen of an
  *   already-read board answers `Reshown` and never passes through `reading`,
  *   so it draws no line.
  *
@@ -190,7 +190,10 @@ export interface DoorWidgetView {
  * RE-READ (the next room) is the previous diamond WITH the line: the slice
  * still carries the last advice and layout while `reading` is published, and
  * blanking them would take the only surface left in the room off the screen
- * for the length of the read.
+ * for the length of the read. A portal line during the read drops the
+ * `reading…` line while the previous diamond stays (`overlayShowsDoors` is
+ * unchanged), and a press prepared before the portal line never shows the line
+ * again: its landing keeps the status off `reading` (POE-550).
  *
  * A RETRY ROUND draws no line (owner, 2026-09-11, reversing WI-1's acceptance
  * of the line coming back under the room it had just drawn). A retry is one

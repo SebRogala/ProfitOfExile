@@ -100,6 +100,9 @@ impl PressContext for AppHandle {
     fn epoch(&self) -> u64 {
         self.state::<crate::AppState>().temple_state.epoch.load(std::sync::atomic::Ordering::SeqCst)
     }
+    fn portal_opens(&self) -> u64 {
+        self.state::<crate::AppState>().temple_state.portal_opens.load(std::sync::atomic::Ordering::SeqCst)
+    }
     fn recent(&self) -> Option<crate::read_prompt::Mechanic> {
         crate::read_prompt::last_client_mechanic_in(&self.state::<crate::AppState>())
     }
@@ -168,6 +171,7 @@ pub struct TemplePending {
     geometry: super::run::TempleGeometry,
     probe: Option<super::run::TempleProbe>,
     epoch: u64,
+    portal_opens: u64,
     reconciled: bool,
 }
 
@@ -177,7 +181,7 @@ impl<C: PressContext> ScreenReader<C> for TempleReader {
     fn prepare(&self, ctx: &C, _press: &Press) -> Option<Box<dyn PendingRead<C>>> {
         let tx = ctx.press_sender()?;
         let reason = press_reason(ctx.arm_state(), super::run::now_ms());
-        Some(Box::new(TemplePending { tx, reason, prompt: ctx.prompt_arm(), geometry: super::run::TempleGeometry::Auto(ctx.screen()), probe: None, epoch: ctx.epoch(), reconciled: false }))
+        Some(Box::new(TemplePending { tx, reason, prompt: ctx.prompt_arm(), geometry: super::run::TempleGeometry::Auto(ctx.screen()), probe: None, epoch: ctx.epoch(), portal_opens: ctx.portal_opens(), reconciled: false }))
     }
 }
 
@@ -243,7 +247,7 @@ impl<C: PressContext> PendingRead<C> for TemplePending {
     }
     fn consume(self: Box<Self>, frame: Result<&Arc<Capture>, &str>, _ctx: &C) {
         let frame = frame.map(Arc::clone).map_err(str::to_string);
-        if self.tx.send(PressedFrame { frame, reason: self.reason, prompt: self.prompt, probe: self.probe, epoch: self.epoch, portal_opens: 0 }).is_err() {
+        if self.tx.send(PressedFrame { frame, reason: self.reason, prompt: self.prompt, probe: self.probe, epoch: self.epoch, portal_opens: self.portal_opens }).is_err() {
             log::warn!("temple: read worker gone, pressed frame dropped");
         }
     }
