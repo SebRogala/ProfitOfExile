@@ -367,9 +367,32 @@ mod tests {
                 assert!(x >= 0 && y >= 0 && x + w <= frame.image.width() as i32
                     && y + h <= frame.image.height() as i32, "slot {:?} outside the crop", [x, y, w, h]);
             }
+            // The agreed OCR crop for both forms: the full scaled grey KBM CONFIRM
+            // template at its slot-relative position, widened by the search margin.
+            let centre = |r: [i32; 4]| r[0] + r[2] / 2;
+            let pitch = (centre(lab.gem_slots[2]) - centre(lab.gem_slots[0])) as f32;
+            let scale = pitch / KBM_PITCH;
+            let slot = lab.gem_slots[1];
+            let (x, y) = (centre(slot) - (88.0 * scale).round() as i32, slot[1] - (157.0 * scale).round() as i32);
+            let (cx, cy) = ((2.0 * scale).round() as i32, (250.0 * scale).round() as i32);
+            let margin = (4.0 * scale).ceil() as i32;
+            let (tw, th) = ((170.0 * pitch / KBM_PITCH).round() as i32, (36.0 * pitch / KBM_PITCH).round() as i32);
+            let left = (x + cx - margin).max(0);
+            let top = (y + cy - margin).max(0);
+            let right = (x + cx + margin + tw).min(frame.image.width() as i32);
+            let bottom = (y + cy + margin + th).min(frame.image.height() as i32);
+            // The orange CONFIRM word on the fixture PNG spans x 286..=445, y 641..=662
+            // (letter pixels with R > 200, G > 150, B < 170 in the button area).
+            assert!(left <= 286 && right > 445 && top <= 641 && bottom > 662,
+                "the CONFIRM search area [{left}, {top}, {right}, {bottom}) must contain the whole word");
+            let expected = frame.image.crop_imm(left as u32, top as u32,
+                (right - left) as u32, (bottom - top) as u32).to_rgb8();
             for templates in [Templates::Full, Templates::HoveredLeft] {
                 let called = std::cell::Cell::new(false);
-                let recognize = |_: &DynamicImage| { called.set(true); Ok(vec!["CONFIR M".to_string()]) };
+                let recognize = |crop: &DynamicImage| {
+                    called.set(true);
+                    Ok(if crop.to_rgb8() == expected { vec!["CONFIR M".to_string()] } else { vec![] })
+                };
                 assert!(probe_with_ocr(&frame, &lab, templates, recognize).is_some(),
                     "the selected-gem picker must be recognised by the OCR CONFIRM fallback");
                 assert!(called.get(), "the pixel CONFIRM misses, so the OCR fallback must run");
