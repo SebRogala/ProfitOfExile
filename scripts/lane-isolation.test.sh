@@ -182,4 +182,69 @@ for action in setup teardown; do
 		bash -c '! grep -Eq "CREATE|COMMENT|DROP" "$1"' _ "$FAKE_LOG"
 done
 
+# Gitignored desktop test art (POE-543): created on disk, never committed.
+art_dirs=(desktop/src-tauri/tests/fixtures/lab-gem-art desktop/src-tauri/tests/fixtures/merc-seed-art)
+put_art() { # put_art <checkout> <file> <content>: writes <file> in both art directories
+	local dir
+	for dir in "${art_dirs[@]}"; do mkdir -p "$1/$dir"; printf '%s' "$3" >"$1/$dir/$2"; done
+}
+art_snapshot() { # art_snapshot <checkout> [find args...]: "dir/file checksum" lines
+	local root=$1 dir; shift
+	for dir in "${art_dirs[@]}"; do
+		(cd "$root/$dir" && find . -type f "$@" -exec sha256sum {} + | sed "s|  \./| $dir/|" | sort -k2)
+	done
+}
+
+# keep:regression — a fresh lane lacked the main checkout's gitignored art, so the
+# desktop fixture tests could not run in it (POE-543).
+p="$work/art-copy"
+fresh_project "$p" poe-543
+put_art "$p" README.md main-readme
+put_art "$p" first.png main-first
+put_art "$p" second.png main-second
+lane="$p/.worktrees/poe-543"
+put_art "$lane" README.md lane-readme
+in_dir "$lane" "$script" setup >/dev/null
+check "setup gives the lane the main checkout's art in both fixture directories" \
+	test "$(art_snapshot "$lane" ! -name README.md)" = "$(art_snapshot "$p" ! -name README.md)"
+check "setup keeps the lane's own art README" \
+	test "$(cat "$lane/${art_dirs[0]}/README.md")$(cat "$lane/${art_dirs[1]}/README.md")" = lane-readmelane-readme
+before=$(art_snapshot "$lane")
+in_dir "$lane" "$script" setup >/dev/null
+check "a second setup leaves the lane's art unchanged" test "$(art_snapshot "$lane")" = "$before"
+
+# keep:critical — irreversible: a lane art file overwritten by the main checkout's
+# same-named file, or removed by teardown, loses the lane's own bytes.
+p="$work/art-keep"
+fresh_project "$p" poe-543
+put_art "$p" README.md main-readme
+put_art "$p" shared.png main-shared
+put_art "$p" only-main.png main-only
+lane="$p/.worktrees/poe-543"
+put_art "$lane" README.md lane-readme
+put_art "$lane" shared.png lane-shared
+in_dir "$lane" "$script" setup >/dev/null
+expected_art=$(for dir in "${art_dirs[@]}"; do
+	printf '%s %s/only-main.png\n' "$(printf main-only | sha256sum | cut -d' ' -f1)" "$dir"
+	printf '%s %s/shared.png\n' "$(printf lane-shared | sha256sum | cut -d' ' -f1)" "$dir"
+done)
+check "setup copies the art the lane lacks and keeps the lane's same-named file" \
+	test "$(art_snapshot "$lane" ! -name README.md)" = "$expected_art"
+in_dir "$lane" "$script" teardown >/dev/null
+check "teardown leaves the lane's art files in place" \
+	test "$(art_snapshot "$lane" ! -name README.md)" = "$expected_art"
+
+# keep:critical — silent: a main checkout without fetched art gives the lane none,
+# and the desktop fixture tests then skip or fail with no pointer to the fetch.
+p="$work/art-missing"
+fresh_project "$p" poe-543
+put_art "$p" README.md main-readme
+lane="$p/.worktrees/poe-543"
+put_art "$lane" README.md lane-readme
+rc=0
+out=$(cd "$lane" && "$script" setup 2>&1) || rc=$?
+check "setup succeeds when the main checkout holds no art" test "$rc" -eq 0
+check "setup names both art fetch targets when the main checkout holds no art" \
+	bash -c 'grep -qF "make lab-gem-art" <<<"$1" && grep -qF "make merc-seed-art" <<<"$1"' _ "$out"
+
 exit "$fail"
