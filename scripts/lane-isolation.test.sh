@@ -297,4 +297,27 @@ check "teardown of a v1-provisioned lane exits non-zero" \
 check "teardown of a v1-provisioned lane leaves the lane's art in place" \
 	test "$(art_snapshot "$lane")" = "$before"
 
+# keep:critical — irreversible: teardown copying main-checkout art into a lane it
+# refuses to remove adds files the lane never asked for.
+put_art "$p" added-later.png main-added
+(cd "$lane" && "$script" teardown) >/dev/null 2>&1 || true
+check "teardown of a v1-provisioned lane copies no new main-checkout art into the lane" \
+	bash -c 'for d in "${@:2}"; do [[ ! -e $1/$d/added-later.png ]] || exit 1; done' _ "$lane" "${art_dirs[@]}"
+
+# keep:critical — irreversible: setup writing through a lane art directory that is a
+# symlink puts main-checkout art into the link target outside the lane.
+p="$work/art-dir-symlink"
+fresh_project "$p" poe-543
+put_art "$p" README.md main-readme
+put_art "$p" first.png main-first
+lane="$p/.worktrees/poe-543"
+mkdir -p "$work/art-link-target" "$lane/${art_dirs[0]%/*}"
+ln -s "$work/art-link-target" "$lane/${art_dirs[0]}"
+printf 'services: {}\nlabels:\n  %s\n' "$v1_token" >"$lane/docker-compose.lane.yml"
+rc=0
+(cd "$lane" && "$script" setup >/dev/null 2>&1) || rc=$?
+check "setup succeeds when a lane art directory is a symlink" test "$rc" -eq 0
+check "setup copies no art through a lane art directory symlink" \
+	test -z "$(ls -A "$work/art-link-target")"
+
 exit "$fail"
