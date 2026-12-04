@@ -281,6 +281,7 @@ func NewRouter(pinger handlers.Pinger, frontendFS fs.FS, cfg RouterConfig) http.
 			r.Post("/api/device/link", handlers.DeviceLink(redeemer, retention.NewPurger(cfg.Pool).Cutoff, limits))
 			r.Get("/api/device/group", handlers.DeviceGroup(cfg.DeviceRepo))
 		}
+		r.Post("/api/device/beta", handlers.DeviceBeta(cfg.DeviceRepo))
 	}
 
 	// Both trade routes share name membership and dictionary warmth. Keep it

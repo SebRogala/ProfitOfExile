@@ -11,7 +11,7 @@ list of visible features. It is identity and feature hiding, not
 authentication: any client can present a well-formed fingerprint and is
 auto-registered. HTTP handling lives in `internal/server/middleware`
 (`DeviceMiddleware`) and `internal/server/handlers` (`DeviceMe`,
-`DeviceIdentify`).
+`DeviceIdentify`, `DeviceBeta`).
 
 The nullable `devices.owner_id` column can associate devices with an owner.
 Players and admins can link devices under one owner. Boss loot uses one run
@@ -54,6 +54,19 @@ Import historical boss loot before linking. See the
   `DeviceMe`; `cmd/promote` validates roles against the `Role*` constants.
 - `ErrNotFound`, `ErrAmbiguousPrefix` — prefix lookup errors.
   `ErrOwnerConflict` covers missing devices or conflicting owners during linking.
+
+## Self-serve beta access
+
+`POST /api/device/beta` accepts `{"beta": true}` to enable beta access or
+`{"beta": false}` to disable it. `X-Device-ID` identifies the device without
+authenticating ownership. The database limits the write to an unbanned device
+with a registered alias and a `user` or `beta` role.
+
+The response contains the stored role, alias, channel and features.
+`GET /api/device/me` can show the previous role until the middleware cache refreshes.
+The POST returns 403 when registration is required and 409 for roles outside
+`user` and `beta`. If eligibility changes during the request, retry the 409
+that reports the eligibility change.
 
 ## Owner decisions
 

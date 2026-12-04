@@ -241,7 +241,7 @@ but differently, and on a fresh machine the differences look like bugs:
 | Variable | Set | Unset |
 |---|---|---|
 | `POE_SERVER_URL` | the Rust default `server_url` is production, and the DEBUG/PROD button has a production target | the default is the local server (moot once `settings.json` carries an override); once on DEBUG the button has nowhere to go back to: its tooltip says so and a click opens Settings, where a url can be typed. The url the app left is remembered (pref `devServerReturnUrl`), so after one flip from a url typed into Settings the button finds its way back on its own |
-| `APP_FINGERPRINT_SECRET` | the device id is the one the installed release build has on this PC | the id is hashed with a fixed dev salt (`fingerprint.rs`), so the dev build is a **different device** on every server: it starts as a plain `user` there and sees no hidden modules until that id is identified and promoted on its own ([DEPLOY.md](DEPLOY.md), "Who is on the beta channel"). The identify dialog (Ctrl+Shift+F11) says "dev-salt build" under the id in that case |
+| `APP_FINGERPRINT_SECRET` | the device id is the one the installed release build has on this PC | the dev build uses a fixed salt (`fingerprint.rs`) and has its own device ID and role. Register it separately to enable beta access. Open the identify dialog from the top-bar account button to see "dev-salt build" under the ID. |
 
 Set them as Windows *user* environment variables (System Properties, or
 `[Environment]::SetEnvironmentVariable('NAME', 'value', 'User')` in

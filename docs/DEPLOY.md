@@ -227,19 +227,20 @@ or `admin`; the same role unlocks every hidden desktop feature via
 `GET /api/device/me`. Verified 2026-11-28 against `Sidebar.svelte`, the hidden
 surfaces are Mercenaries, Currency Exchange Flipping, Harvest Flipping, Boss
 loot, Chaos ⇄ Div (the Currency Exchange Companion) and settings marked beta.
-The Temple of Atzoatl tools are shown to every device; stable devices stay on the stable channel. `beta` is the tester role; `editor`
-and `admin` include it. Promotion is a server-side
-operation — no build, no config, no restart on the tester's side:
+Every device can use the Temple of Atzoatl tools. Registered devices can
+switch between `user` and `beta` through `POST /api/device/beta`.
+The `editor` and `admin` roles include beta access and remain operator-managed
+through `promote`.
 
 ```
 docker exec <server-container> /promote list
 docker exec <server-container> /promote <fingerprint-prefix> beta "<alias>"
 ```
 
-The tester finds their short device id in the app (Ctrl+Shift+F11 → identify
-dialog) and sends it to you. A running app picks the new role up on its next
-entitlements refresh (startup, then every 30 minutes); it does not need a
-reinstall.
+For operator-managed promotion, the tester opens the identify dialog from the
+top-bar account button and sends you their short device ID.
+A running app picks up operator role changes on its next entitlements refresh
+(startup, then every 30 minutes).
 
 This is **hiding, not securing**, and the repository is **public**:
 

@@ -24,6 +24,12 @@ var ErrOwnerConflict = errors.New("device: owner conflict")
 // ErrOwnerChanged indicates the caller must roll back and restart with fresh ownership.
 var ErrOwnerChanged = errors.New("device ownership changed while linking")
 
+var (
+	ErrNotRegistered      = errors.New("device: registration required")
+	ErrRoleNotSelfManaged = errors.New("device: role is not self-managed")
+	ErrBetaStateChanged   = errors.New("device: beta eligibility changed")
+)
+
 type deviceQueries interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 	QueryRow(context.Context, string, ...any) pgx.Row
@@ -263,6 +269,44 @@ func (r *Repository) SetAlias(ctx context.Context, fingerprint, alias string) er
 		return ErrNotFound
 	}
 	return nil
+}
+
+// SetOwnBeta changes the beta setting of a registered, unbanned user or beta device.
+func (r *Repository) SetOwnBeta(ctx context.Context, fingerprint string, beta bool) (*Device, error) {
+	role := RoleUser
+	if beta {
+		role = RoleBeta
+	}
+
+	var d Device
+	err := r.db.QueryRow(ctx,
+		`UPDATE devices SET role = $2
+		 WHERE fingerprint = $1 AND role = ANY($3) AND alias IS NOT NULL AND alias <> '' AND NOT banned
+		 RETURNING fingerprint, alias, role, banned, app_version, first_seen, last_seen`,
+		fingerprint, role, []string{RoleUser, RoleBeta},
+	).Scan(&d.Fingerprint, &d.Alias, &d.Role, &d.Banned, &d.AppVersion, &d.FirstSeen, &d.LastSeen)
+	if err == nil {
+		return &d, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("device set own beta: %w", err)
+	}
+
+	err = r.db.QueryRow(ctx, `SELECT role, alias, banned FROM devices WHERE fingerprint=$1`, fingerprint).
+		Scan(&d.Role, &d.Alias, &d.Banned)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotRegistered
+	}
+	if err != nil {
+		return nil, fmt.Errorf("device read beta eligibility: %w", err)
+	}
+	if d.Role != RoleUser && d.Role != RoleBeta {
+		return nil, ErrRoleNotSelfManaged
+	}
+	if d.Alias == nil || *d.Alias == "" || d.Banned {
+		return nil, ErrNotRegistered
+	}
+	return nil, ErrBetaStateChanged
 }
 
 // List returns all devices ordered by last_seen descending.

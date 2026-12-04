@@ -75,7 +75,48 @@ func DeviceIdentify(repo device.AliasSetter) http.HandlerFunc {
 	}
 }
 
-// deviceMeResponse is the JSON body of GET /api/device/me. Features is always
+type betaSetter interface {
+	SetOwnBeta(ctx context.Context, fingerprint string, beta bool) (*device.Device, error)
+}
+
+// DeviceBeta handles POST /api/device/beta.
+func DeviceBeta(repo betaSetter) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		d := middleware.DeviceFromContext(r.Context())
+		if d == nil {
+			jsonError(w, http.StatusBadRequest, "X-Device-ID header required")
+			return
+		}
+
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		decoder := json.NewDecoder(r.Body)
+		var body struct {
+			Beta *bool `json:"beta"`
+		}
+		if err := decoder.Decode(&body); err != nil || body.Beta == nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+			jsonError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+
+		updated, err := repo.SetOwnBeta(r.Context(), d.Fingerprint, *body.Beta)
+		switch {
+		case errors.Is(err, device.ErrNotRegistered):
+			jsonError(w, http.StatusForbidden, "register this device first")
+		case errors.Is(err, device.ErrRoleNotSelfManaged):
+			jsonError(w, http.StatusConflict, "device role cannot change beta access")
+		case errors.Is(err, device.ErrBetaStateChanged):
+			jsonError(w, http.StatusConflict, "device beta eligibility changed, retry the request")
+		case err != nil:
+			slog.Error("device beta self-set failed", "error", err)
+			jsonError(w, http.StatusInternalServerError, "failed to update beta access")
+		default:
+			slog.Info("device beta self-set", "fingerprint", d.Fingerprint, "from", d.Role, "to", updated.Role)
+			writeDeviceEntitlements(w, updated.Role, updated.Alias)
+		}
+	}
+}
+
+// deviceMeResponse is the JSON body of a device entitlements response. Features is always
 // encoded, and always as an array — see device.Entitlements. Alias is the
 // device's registered name (null while unregistered, and always null for an
 // anonymous request) so the identify dialog can say whether THIS device is
@@ -116,16 +157,7 @@ func DeviceMe() http.HandlerFunc {
 			alias = d.Alias
 		}
 
-		channel, features := device.Entitlements(role)
-
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(deviceMeResponse{
-			Role:     role,
-			Alias:    alias,
-			Channel:  channel,
-			Features: features,
-		})
+		writeDeviceEntitlements(w, role, alias)
 	}
 }
 
@@ -295,4 +327,17 @@ func writeDeviceLinkJSON(w http.ResponseWriter, status int, payload any) {
 	if err := json.NewEncoder(w).Encode(payload); err != nil {
 		slog.Error("device link response write failed")
 	}
+}
+
+func writeDeviceEntitlements(w http.ResponseWriter, role string, alias *string) {
+	channel, features := device.Entitlements(role)
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(deviceMeResponse{
+		Role:     role,
+		Alias:    alias,
+		Channel:  channel,
+		Features: features,
+	})
 }
