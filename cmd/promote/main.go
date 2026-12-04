@@ -25,6 +25,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"profitofexile/internal/bossloot"
 	"profitofexile/internal/db"
@@ -90,14 +91,21 @@ func runLink(ctx context.Context, pool *pgxpool.Pool, args []string, out io.Writ
 	if flags.NArg() == 0 {
 		return errors.New("usage: promote link [--apply] <prefix>...")
 	}
-	if err := linkDevices(ctx, pool, flags.Args(), *apply, out); err != nil {
-		return fmt.Errorf("link devices: %w; resolve the error and re-run", err)
+	var err error
+	for range 2 {
+		err = linkDevices(ctx, pool, flags.Args(), *apply, out)
+		if !errors.Is(err, device.ErrOwnerChanged) {
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("link devices: %w. Re-run the command", err)
 	}
 	return nil
 }
 
 func linkDevices(ctx context.Context, pool *pgxpool.Pool, prefixes []string, apply bool, out io.Writer) error {
-	tx, err := pool.Begin(ctx)
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return err
 	}

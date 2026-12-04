@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // ErrAmbiguousPrefix is returned by GetByPrefix when the prefix matches
@@ -18,6 +20,9 @@ var ErrNotFound = errors.New("device: not found")
 
 // ErrOwnerConflict indicates a missing device or an attempt to combine separate owners.
 var ErrOwnerConflict = errors.New("device: owner conflict")
+
+// ErrOwnerChanged indicates the caller must roll back and restart with fresh ownership.
+var ErrOwnerChanged = errors.New("device ownership changed while linking")
 
 type deviceQueries interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
@@ -48,7 +53,25 @@ type OwnerPlan struct {
 	Members []string
 }
 
-// ResolveOwner locks the named devices and their existing owner, if any.
+type ownerDevice struct {
+	Fingerprint string
+	OwnerID     pgtype.Int8
+}
+
+func readOwnerDevices(ctx context.Context, tx pgx.Tx, fingerprints []string, lock bool) ([]ownerDevice, error) {
+	query := `SELECT fingerprint, owner_id FROM devices
+		WHERE fingerprint = ANY($1) ORDER BY fingerprint`
+	if lock {
+		query += ` FOR UPDATE`
+	}
+	rows, err := tx.Query(ctx, query, fingerprints)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ownerDevice])
+}
+
+// ResolveOwner locks owners before their named devices in a read-committed transaction.
 func ResolveOwner(ctx context.Context, tx pgx.Tx, fingerprints []string) (OwnerPlan, error) {
 	named := make(map[string]struct{}, len(fingerprints))
 	for _, fingerprint := range fingerprints {
@@ -58,38 +81,49 @@ func ResolveOwner(ctx context.Context, tx pgx.Tx, fingerprints []string) (OwnerP
 		return OwnerPlan{}, fmt.Errorf("%w: no devices specified", ErrOwnerConflict)
 	}
 
-	rows, err := tx.Query(ctx, `SELECT fingerprint, owner_id FROM devices
-		WHERE fingerprint = ANY($1) ORDER BY fingerprint FOR UPDATE`, fingerprints)
+	before, err := readOwnerDevices(ctx, tx, fingerprints, false)
 	if err != nil {
 		return OwnerPlan{}, err
 	}
-	var plan OwnerPlan
-	var fingerprint string
-	var ownerID *int64
-	_, err = pgx.ForEachRow(rows, []any{&fingerprint, &ownerID}, func() error {
-		plan.Members = append(plan.Members, fingerprint)
-		if ownerID != nil {
-			if plan.OwnerID != 0 && plan.OwnerID != *ownerID {
-				return fmt.Errorf("%w: devices belong to different owners", ErrOwnerConflict)
-			}
-			plan.OwnerID = *ownerID
-		}
-		return nil
-	})
-	if err != nil {
-		return OwnerPlan{}, err
-	}
-	if len(plan.Members) != len(named) {
+	if len(before) != len(named) {
 		return OwnerPlan{}, fmt.Errorf("%w: a device no longer exists", ErrOwnerConflict)
 	}
-	if plan.OwnerID == 0 {
-		return plan, nil
+	var ownerIDs []int64
+	for _, row := range before {
+		if row.OwnerID.Valid {
+			ownerIDs = append(ownerIDs, row.OwnerID.Int64)
+		}
 	}
-
-	// Lock the owner before changing any foreign key that references it.
-	if err := tx.QueryRow(ctx, `SELECT id FROM owners WHERE id=$1 FOR UPDATE`, plan.OwnerID).Scan(&plan.OwnerID); err != nil {
+	// A link waiting for an owner must leave device rows available for renumbering's foreign-key checks.
+	rows, err := tx.Query(ctx, `SELECT id FROM owners WHERE id = ANY($1) ORDER BY id FOR UPDATE`, ownerIDs)
+	if err != nil {
 		return OwnerPlan{}, err
 	}
+	owners, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return OwnerPlan{}, err
+	}
+	locked, err := readOwnerDevices(ctx, tx, fingerprints, true)
+	if err != nil {
+		return OwnerPlan{}, err
+	}
+	if !slices.Equal(before, locked) {
+		return OwnerPlan{}, ErrOwnerChanged
+	}
+
+	var plan OwnerPlan
+	switch len(owners) {
+	case 0:
+		for _, row := range locked {
+			plan.Members = append(plan.Members, row.Fingerprint)
+		}
+		return plan, nil
+	case 1:
+		plan.OwnerID = owners[0]
+	default:
+		return OwnerPlan{}, fmt.Errorf("%w: devices belong to different owners", ErrOwnerConflict)
+	}
+
 	rows, err = tx.Query(ctx, `SELECT fingerprint FROM devices
 		WHERE owner_id=$1 OR fingerprint = ANY($2) ORDER BY fingerprint`, plan.OwnerID, fingerprints)
 	if err != nil {

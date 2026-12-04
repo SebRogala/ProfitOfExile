@@ -26,8 +26,10 @@ leaves devices, runs, owners, and the owner ID sequence untouched.
 
 Run `promote link --apply <prefix>...` to link the devices and renumber
 the whole group in one transaction. Both modes refuse devices that
-already belong to different owners. Re-run the command if PostgreSQL
-reports a deadlock. Unlinking is deferred.
+already belong to different owners. If ownership changes during lock
+acquisition, the command restarts the transaction once. Re-run the
+command if ownership changes again or PostgreSQL reports a deadlock.
+Unlinking is deferred.
 
 Import historical boss loot before linking. See the
 [importer prerequisites](../../cmd/boss-loot-import/README.md).
@@ -38,8 +40,9 @@ Import historical boss loot before linking. See the
 - `Repository`, `NewRepository` — built in `cmd/server` and `cmd/promote`.
   `cmd/promote` uses `GetByPrefix`, `ListIdentified`, `SetRole` and `Stats`.
 - `ResolveOwner` checks the named devices and returns the prospective owner
-  and complete group in the caller's transaction. `LinkOwner` uses that
-  resolution to assign the devices in the same transaction.
+  and complete group in the caller's read-committed transaction. It locks
+  owners before devices and rechecks ownership before any assignment.
+  `LinkOwner` uses that resolution to assign the devices in the same transaction.
 - `bossloot.RenumberGroup` applies the whole group's run sequence in that transaction.
 - `Upserter` (middleware) and `AliasSetter` (`DeviceIdentify`) — narrow
   interfaces the server packages depend on.
