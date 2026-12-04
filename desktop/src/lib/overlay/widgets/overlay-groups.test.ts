@@ -12,11 +12,11 @@ import { canStartConfigure, overlayGroups, widgetGeometryText } from './overlay-
 import { anchoredWidgetsFor, placeableWidgetsFor, type WidgetSpec } from './widget-registry';
 import { LAB_WINDOW_LABEL, MERCENARY_WINDOW_LABEL, PROMPT_WINDOW_LABEL, TEMPLE_WINDOW_LABEL } from '../manager';
 
-const ALL_GRANTS = { merc: true, temple: true, beta: true };
-const NO_GRANTS = { merc: false, temple: false, beta: false };
-const NO_MERC = { merc: false, temple: true, beta: false };
-const MERC_ONLY = { merc: true, temple: false, beta: false };
-const NO_BETA = { merc: true, temple: true, beta: false };
+const ALL_GRANTS = { merc: true, beta: true };
+const NO_GRANTS = { merc: false, beta: false };
+const NO_MERC = { merc: false, beta: false };
+const MERC_ONLY = { merc: true, beta: false };
+const NO_BETA = { merc: true, beta: false };
 const FILL: WidgetSpec = {
 	id: 'test.fill',
 	module: 'test',
@@ -82,7 +82,7 @@ describe('the Overlay Positions groups', () => {
 		]);
 	});
 
-	it('still lists Lab and the read prompt for a device with no features at all', () => {
+	it('still lists Lab, Temple and the read prompt for a device with no features at all', () => {
 		// The lab overlays, Temple and the read prompt are ungated; a device that
 		// lost every grant must not lose the sections it always had.
 		expect(overlayGroups(NO_GRANTS).map((group) => group.heading)).toEqual(['Lab', 'Temple', 'Read prompt']);
