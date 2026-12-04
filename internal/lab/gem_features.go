@@ -43,7 +43,7 @@ func ComputeGemFeatures(snapTime time.Time, gems []GemPrice, history []GemPriceH
 
 	for _, g := range gems {
 		_, classified := cls[GemClassificationKey{g.Name, g.Variant}]
-		if !isFontOutcome(g) || (g.Chaos <= 5 && !classified) {
+		if !isFontOutcome(g) || (g.Chaos <= labTierCutoffChaos && !classified) {
 			continue
 		}
 
