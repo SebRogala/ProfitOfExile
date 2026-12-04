@@ -134,7 +134,7 @@ for art in desktop/src-tauri/tests/fixtures/lab-gem-art desktop/src-tauri/tests/
 		[[ -f $src && ${src##*/} != README.md ]] || continue
 		found=1
 		mkdir -p "$art"
-		[[ -e $art/${src##*/} ]] || cp -p "$src" "$art/"
+		[[ -e $art/${src##*/} || -L $art/${src##*/} ]] || cp -p "$src" "$art/"
 	done
 	[[ $found == 1 ]] || art_missing=1
 done
