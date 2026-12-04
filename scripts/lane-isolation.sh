@@ -126,5 +126,19 @@ printf '%s\nexport INTEGRATION_DB := %s\nexport INTEGRATION_DB_PASSWORD := $(she
 printf "import config from '../frontend/vite.config';\nexport default { ...config, server: { ...config.server, allowedHosts: ['%s'], proxy: { '/api': { target: 'http://profitofexile_%s_app:8080', changeOrigin: true } } } };\n" \
 	"$host" "$lane" >.worktree/vite.config.mts
 
+# Gitignored desktop test art: the lane gets the main checkout's files it lacks and keeps its own.
+art_missing=0
+for art in desktop/src-tauri/tests/fixtures/lab-gem-art desktop/src-tauri/tests/fixtures/merc-seed-art; do
+	found=0
+	for src in "$primary/$art"/*; do
+		[[ -f $src && ${src##*/} != README.md ]] || continue
+		found=1
+		mkdir -p "$art"
+		[[ -e $art/${src##*/} ]] || cp -p "$src" "$art/"
+	done
+	[[ $found == 1 ]] || art_missing=1
+done
+[[ $art_missing == 0 ]] || echo "lane-isolation: main checkout lacks desktop test art; run make lab-gem-art and make merc-seed-art in $primary, then make lane-setup again"
+
 compose run --rm -T app go run ./cmd/migrate up
 echo "lane-isolation: $project ready: https://$host, databases $dev_db and $test_db"
