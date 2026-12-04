@@ -90,15 +90,19 @@ func DeviceBeta(repo betaSetter) http.HandlerFunc {
 
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
 		decoder := json.NewDecoder(r.Body)
-		var body struct {
-			Beta *bool `json:"beta"`
-		}
-		if err := decoder.Decode(&body); err != nil || body.Beta == nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+		var body map[string]json.RawMessage
+		if err := decoder.Decode(&body); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
 			jsonError(w, http.StatusBadRequest, "invalid JSON body")
 			return
 		}
 
-		updated, err := repo.SetOwnBeta(r.Context(), d.Fingerprint, *body.Beta)
+		var beta *bool
+		if err := json.Unmarshal(body["beta"], &beta); err != nil || beta == nil {
+			jsonError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+
+		updated, err := repo.SetOwnBeta(r.Context(), d.Fingerprint, *beta)
 		switch {
 		case errors.Is(err, device.ErrNotRegistered):
 			jsonError(w, http.StatusForbidden, "register this device first")
