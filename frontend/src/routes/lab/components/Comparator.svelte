@@ -82,10 +82,10 @@
 		}
 	});
 
-	// Trade lookups are keyed by gem name alone and Dedication rows carry no
-	// server-side trade enrichment, so nothing overwrites them when the market
-	// changes — the prices would keep describing the market just left while the
-	// labels moved.
+	// Trade lookups are keyed by gem name alone, and the trade the server attaches
+	// to compare rows never reaches this map, so nothing overwrites a lookup when
+	// the market changes — its prices would keep describing the market just left
+	// while the labels moved.
 	function dropTradeData() {
 		requestGeneration++;
 		leagueReads.invalidate();
