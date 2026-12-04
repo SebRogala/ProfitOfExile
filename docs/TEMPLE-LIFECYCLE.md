@@ -76,10 +76,10 @@ Current as amended 2026-11-23 (POE-460). Homes: `temple/press.rs` (`TempleReader
   from prompt presentation while preserving its arm identity and client recency for read-key routing.
 - **A START adopts a pre-entry read (POE-439).** A START that arms a resting gate keeps the
   read already published: the temple epoch does not move and the advice stays. A START over a
-  live arm ends that read (`temple/trigger.rs` `ends_epoch`, `advice_end`). The START still
-  moves a board status to `panel_not_visible` (POE-550): the room comparator goes down, Keep pin
-  included, and the door diamond stays. A press prepared before the START lands its advice
-  without the board; the comparator returns on the next read-key press.
+  live arm ends that read (`temple/trigger.rs` `ends_epoch`, `advice_end`). A START moves a board status to `panel_not_visible` and hides the room comparator, including a
+  Keep pin (POE-550). A resting-gate START keeps the existing door diamond. A press prepared
+  before START that completes in the same epoch can update the advice while the comparator
+  stays hidden. A fresh press that finds the sheet can show the comparator again.
 - **Entry and Temple banter retain advice (POE-460).** `trigger::advice_end` keeps the
   pre-entry read through Temple entry and an `AlvaEnd` paired with
   `Transition::Extended(ArmReason::TempleArea)` from `trigger::apply_line`, including

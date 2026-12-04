@@ -843,10 +843,9 @@ pub fn fold_line(
 /// running out and the cycle completing, neither of which any Client.txt line
 /// announces.
 ///
-/// A START also counts the portal (`TempleState::portal_opens`) and takes a
-/// board status down to `PanelNotVisible` with the advice kept, so the room
-/// comparator hides and the door diamond stays until the next press (POE-550,
-/// [`fold_line`]).
+/// A START counts the portal (`TempleState::portal_opens`) and moves a board
+/// status to `PanelNotVisible`, hiding the room comparator (POE-550). A START
+/// that opens a resting gate keeps the advice and door diamond ([`fold_line`]).
 ///
 /// What it DOES log is the two facts the loop cannot see: the cycle beginning
 /// and ending (POE-249), and the advice being cleared (POE-248). Both are
