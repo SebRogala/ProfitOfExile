@@ -151,7 +151,12 @@ pub(crate) fn finish_logged(
     finish(outcome, read, pressed_at_ms, &mut |event| {
         if event.outcome == ExchangeReadOutcome::Error(ExchangeReadFailure::RatioUnreadable) {
             let row = diagnostic.row.as_ref().map_or_else(|| "unavailable".to_string(), |row| format!("{row:?}"));
-            log(format!("Exchange read: RatioUnreadable branch={} row={row}", diagnostic.branch));
+            let lines = diagnostic.lines.as_ref().map_or_else(|| "unavailable".to_string(), |lines| {
+                let boxes: Vec<_> = lines.iter().map(|(text, x, w)| format!("{text:?}@{x}+{w}")).collect();
+                format!("[{}]", boxes.join(", "))
+            });
+            let crop = diagnostic.crop.map_or_else(|| "unavailable".to_string(), |(w, h)| format!("{w}x{h}"));
+            log(format!("Exchange read: RatioUnreadable branch={} row={row} lines={lines} crop={crop}", diagnostic.branch));
         }
         emit(event);
     });

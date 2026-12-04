@@ -26,11 +26,13 @@ struct ReadSlot {
 pub(crate) struct RatioDiagnostic {
     pub(crate) branch: &'static str,
     pub(crate) row: Option<String>,
+    pub(crate) lines: Option<Vec<(String, i32, i32)>>,
+    pub(crate) crop: Option<(i32, i32)>,
 }
 
 impl Default for RatioDiagnostic {
     fn default() -> Self {
-        Self { branch: "no-result", row: None }
+        Self { branch: "no-result", row: None, lines: None, crop: None }
     }
 }
 
@@ -68,9 +70,13 @@ pub fn prepare(
 }
 
 impl ExchangePending {
+    fn scaled(&self, rect: [i32; 4]) -> [i32; 4] {
+        rect.map(|v| (v as f32 * self.scale).round() as i32)
+    }
+
     fn read_crop(&mut self, frame: &crate::capture::Capture, rect: [i32; 4]) -> Result<Vec<crate::ocr::OcrLineBox>, String> {
         let [px, py, _, _] = self.panel.ok_or("exchange panel unplaced")?;
-        let [dx, dy, w, h] = rect.map(|v| (v as f32 * self.scale).round() as i32);
+        let [dx, dy, w, h] = self.scaled(rect);
         let (x, y) = (px + dx, py + dy);
         if x < 0 || y < 0 || w <= 0 || h <= 0
             || i64::from(x) + i64::from(w) > i64::from(frame.image.width())
@@ -90,8 +96,12 @@ impl ExchangePending {
             return Err(RatioUnreadable);
         }
         self.diagnostic.branch = "row-crop-ocr-error";
-        let mut row = self.read_crop(frame, [290, 342, 197, 26]).map_err(|_| RatioUnreadable)?;
+        const TOP_ROW: [i32; 4] = [290, 342, 197, 26];
+        let [_, _, w, h] = self.scaled(TOP_ROW);
+        self.diagnostic.crop = Some((w, h));
+        let mut row = self.read_crop(frame, TOP_ROW).map_err(|_| RatioUnreadable)?;
         row.sort_by_key(|line| (line.x, line.y));
+        self.diagnostic.lines = Some(row.iter().map(|line| (line.text.clone(), line.x, line.w)).collect());
         let row = row.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join(" ");
         self.diagnostic.row = Some(row.clone());
         let (ratio, stock) = ratio_and_stock(&row);
