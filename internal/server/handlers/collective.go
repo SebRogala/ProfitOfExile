@@ -497,7 +497,7 @@ func CompareAnalysis(repo *lab.Repository, cache *lab.Cache, tradeCache *trade.T
 		// still fires — outcome="dedication" disambiguates the path).
 		if mode == "dedication" {
 			outcome = "dedication"
-			serveDedicationCompare(w, r, repo, cache, scope, names)
+			serveDedicationCompare(w, r, repo, cache, tradeCache, scope, names)
 			return
 		}
 
@@ -603,7 +603,7 @@ func CompareAnalysis(repo *lab.Repository, cache *lab.Cache, tradeCache *trade.T
 
 		results := lab.BuildCompareResults(names, transfigure, signals, features, sparklines, variant, doubleCorrupt)
 
-		rows := buildCompareRows(results, tradeCache, scope)
+		rows := buildCompareRows(results, tradeCache, scope, false)
 		rowCount = len(rows)
 		warnCount = len(warnings)
 
@@ -627,7 +627,7 @@ func CompareAnalysis(repo *lab.Repository, cache *lab.Cache, tradeCache *trade.T
 // Queries one variant's corrupted gem prices (?variant=, default 21/23c), loads
 // the matching Dedication analysis for input costs, and auto-detects pool
 // (skill vs transfigured) from gem names.
-func serveDedicationCompare(w http.ResponseWriter, r *http.Request, repo *lab.Repository, cache *lab.Cache, scope league.Scope, names []string) {
+func serveDedicationCompare(w http.ResponseWriter, r *http.Request, repo *lab.Repository, cache *lab.Cache, tradeCache *trade.TradeCache, scope league.Scope, names []string) {
 	variant, ok := parseDedicationVariant(w, r)
 	if !ok {
 		return
@@ -690,7 +690,7 @@ func serveDedicationCompare(w http.ResponseWriter, r *http.Request, repo *lab.Re
 
 	results := lab.BuildDedicationCompareResults(names, gemPrices, dedicationResults, sparklines, variant)
 
-	rows := buildCompareRows(results, nil, scope) // no trade enrichment for Dedication mode
+	rows := buildCompareRows(results, tradeCache, scope, true)
 
 	resp := map[string]any{
 		"count":   len(rows),
@@ -763,7 +763,11 @@ type compareRow struct {
 
 // buildCompareRows converts CompareResult slices into the JSON-serializable row format.
 // tradeCache may be nil — trade enrichment is skipped when unavailable.
-func buildCompareRows(results []lab.CompareResult, tradeCache *trade.TradeCache, scope league.Scope) []compareRow {
+// In Dedication mode a row reads the cache under its variant without the
+// trailing "c" (the key desktop Dedication lookups are submitted under) and
+// attaches only an all-corrupted result: the server's own lookup searches the
+// uncorrupted market and may share that key.
+func buildCompareRows(results []lab.CompareResult, tradeCache *trade.TradeCache, scope league.Scope, dedication bool) []compareRow {
 	rows := make([]compareRow, 0, len(results))
 	for _, cr := range results {
 		rw := compareRow{
@@ -812,7 +816,11 @@ func buildCompareRows(results []lab.CompareResult, tradeCache *trade.TradeCache,
 
 		// Enrich with cached trade data when available.
 		if tradeCache != nil {
-			if tradeResult, ok := tradeCache.For(scope).Get(trade.CacheKey(cr.TransfiguredName, cr.Variant)); ok {
+			if dedication {
+				if tradeResult, ok := tradeCache.For(scope).Get(trade.CacheKey(cr.TransfiguredName, strings.TrimSuffix(cr.Variant, "c"))); ok && allListingsCorrupted(tradeResult) {
+					rw.Trade = tradeResult
+				}
+			} else if tradeResult, ok := tradeCache.For(scope).Get(trade.CacheKey(cr.TransfiguredName, cr.Variant)); ok {
 				rw.Trade = tradeResult
 			}
 		}
@@ -820,6 +828,18 @@ func buildCompareRows(results []lab.CompareResult, tradeCache *trade.TradeCache,
 		rows = append(rows, rw)
 	}
 	return rows
+}
+
+func allListingsCorrupted(result *trade.TradeLookupResult) bool {
+	if len(result.Listings) == 0 {
+		return false
+	}
+	for _, l := range result.Listings {
+		if !l.Corrupted {
+			return false
+		}
+	}
+	return true
 }
 
 // GemNamesAutocomplete returns distinct transfigured gem names matching a query.

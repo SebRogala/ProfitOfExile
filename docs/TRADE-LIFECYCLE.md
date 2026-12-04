@@ -118,8 +118,10 @@ older contributed results need no persisted field or schema change.
 
 Normal Rust and Go gem searches exclude corrupted items. Native Dedication
 searches omit that filter and request level ≥21 with exact variant quality;
-Dedication compare responses do not attach server trade cache entries. No builder
-combines these listing sets. Submitted results accept listing corruption flags
+Dedication compare rows read the cache under the variant without the trailing
+`c` and attach a result only when it has at least one listing and every listing
+is corrupted, so a server-made `corrupted:false` lookup under the same key never
+shows on a Dedication row. No builder combines these listing sets. Submitted results accept listing corruption flags
 as supplied, however, so the shared cache does not guarantee homogeneous flags.
 POE-302 adds no corruption filter.
 
