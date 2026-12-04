@@ -374,8 +374,16 @@ func TestTrigger_rerunsAfterAnEventDuringLoad(t *testing.T) {
 	if !got.PriceHour.Equal(next) {
 		t.Fatalf("recent PriceHour = %v, want %v: the event during the load was not rerun", got.PriceHour, next)
 	}
-	if n := f.loadCount(); n != 2 {
-		t.Fatalf("LoadRows called %d times, want 2 (the first pass and one coalesced rerun)", n)
+	f.mu.Lock()
+	passes := 0
+	for _, l := range f.loads {
+		if l.to.Sub(l.from) == 72*time.Hour {
+			passes++
+		}
+	}
+	f.mu.Unlock()
+	if passes != 2 {
+		t.Fatalf("recompute passes (72-hour loads) = %d, want 2 (the first pass and one coalesced rerun)", passes)
 	}
 }
 
