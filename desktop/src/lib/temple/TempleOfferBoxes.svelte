@@ -86,7 +86,8 @@
 	 * unpriced item keeps its icon and reads `no price`, a room only the fallback
 	 * ladder prices reads `no price` too (POE-542), and
 	 * nothing is ever drawn as `0c` to fill a gap. `view.ts` decides all of
-	 * those words; this file only places them.
+	 * those words but the fallback `no price`, which this file picks off the
+	 * `F` mark (`unpriced`); otherwise it only places them.
 	 *
 	 * # Every row is a fixed height
 	 *
@@ -391,7 +392,8 @@
 
 	/** Whether the box prints ` · est.` after its chip. The same condition the
 	 *  boxed `G` fired on, and deliberately read off `marks` rather than
-	 *  recomputed: `view.ts` decides what "guessed" means for a whole box. */
+	 *  recomputed: `view.ts` decides what "guessed" means for a whole box.
+	 *  False on a fallback box, whose slot already says `no price` (POE-542). */
 	function guessed(box: OfferBox): boolean {
 		if (unpriced(box)) return false;
 		return box.marks.includes('G');
@@ -867,7 +869,8 @@
 
 	/* Where the number came from, in a word — what the boxed `G` used to say
 	   beside the value. It rides on line two so the value can be one token, and
-	   it fires on the same condition (`offerBoxMarks`' `G`), so the right side
+	   it fires on the same condition (`offerBoxMarks`' `G`, except on a fallback
+	   box, which prints `no price` instead — POE-542), so the right side
 	   reads `per run · est.` or `floor · 1 unpriced · est.`. */
 	.est {
 		flex: 0 0 auto;

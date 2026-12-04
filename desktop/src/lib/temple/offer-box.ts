@@ -64,10 +64,11 @@ export interface OfferBox {
 	// ------------------------------------------- what the number is (POE-260)
 
 	/** The room's worth in chaos per run, or null when the offer resolved to
-	 *  no room. On the fallback ladder it is the rung's chaos, marked `est.`
-	 *  (POE-368, T10/T11). */
+	 *  no room. On the fallback ladder it is the rung's chaos, kept as data;
+	 *  the overlay prints `no price` instead (POE-542). */
 	value: number | null;
-	/** What the value slot prints: `"96"`, in every state.
+	/** The value slot's number: `"96"`, in every state. The overlay prints
+	 *  `no price` in its place on a fallback box (`F` in [`marks`], POE-542).
 	 *  Null when the offer resolved to no room — there is nothing to price, so
 	 *  the box draws no value row at all rather than a zero or a dash. */
 	valueText: string | null;
@@ -82,7 +83,8 @@ export interface OfferBox {
 	 *  `chip`, `note`, `marks` and the rows' em dash are all worded off this
 	 *  one answer ([`offerState`]) rather than off the wire string. The markup
 	 *  does not branch on it: what a state changes is words, and the words are
-	 *  here. It is in [`offerBoxSignature`] because a state change IS a shape
+	 *  here — except the fallback box's `no price`, which the markup picks off
+	 *  the `F` mark (POE-542). It is in [`offerBoxSignature`] because a state change IS a shape
 	 *  change — a fallback box keeps only its drop rows, never a sale. */
 	state: OfferValueState | null;
 	/** `"floor · 2 unpriced"` on a partial sum, else null. It replaces
@@ -92,10 +94,10 @@ export interface OfferBox {
 	 *  `G` when any value term is guessed or the value is a fallback rung.
 	 *
 	 *  Kept as DATA and no longer drawn as letters. POE-277's v5 retired both
-	 *  boxed glyphs from the overlay: `F` now prints `no price` in the value
-	 *  slot and suppresses ` · est.` (POE-542), and `G` became the muted ` · est.` on the header's second
-	 *  line — so the box reads this array for that one word and prints nothing
-	 *  else from it. The page and the tests still read both letters. */
+	 *  boxed glyphs from the overlay: `G` became the muted ` · est.` on the
+	 *  header's second line, and `F` (POE-542) swaps the value slot's number
+	 *  for `no price` and suppresses that ` · est.` — so the box reads this
+	 *  array for those two choices and prints neither letter. The page and the tests still read both letters. */
 	marks: BoxMark[];
 	/** The dropped items and the sale, in display order, at most
 	 *  [`FULL_DRIVER_ROWS`]. */
@@ -236,7 +238,8 @@ export function offerChaos(amount: number): string {
  * the "none of the five" path — a box calling itself a partial sum with no
  * `floor · N unpriced` chip on it. So this function runs ONCE per box in
  * [`offerBoxes`] and its answer is passed down; the markup then reads the
- * words, and branches on `state` nowhere.
+ * words, and branches on `state` nowhere (it reads the `F` mark for the
+ * fallback box's `no price`, POE-542).
  */
 function offerState(priced: string): OfferValueState {
 	return priced === 'market' ||
@@ -564,8 +567,9 @@ function offerBoxMarks(
 ): BoxMark[] {
 	const marks: BoxMark[] = [];
 	if (state === 'fallback') marks.push('F');
-	// A fallback slot prints a rung number, not a priced sum, so it wears
-	// ` · est.` like a guessed one (POE-368, T10/T11).
+	// A fallback value is a rung number, not a priced sum, so it carries `G`
+	// like a guessed one (POE-368, T10/T11); the overlay prints `no price` and
+	// no ` · est.` for it (POE-542).
 	if (state === 'fallback' || value.guessed || rows.some((row) => row.marks.includes('G'))) {
 		marks.push('G');
 	}
