@@ -122,13 +122,11 @@ beforeEach(async () => {
 	for (const k of Object.keys(h.desired)) delete h.desired[k];
 	vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
 	vi.useFakeTimers();
-	[svelte, Layout, { ssot }, { entitlements }, manager] = await Promise.all([
-		import('svelte'),
-		import('./+layout.svelte').then((m) => m.default),
-		import('$lib/stores/ssot.svelte'),
-		import('$lib/stores/entitlements.svelte'),
-		import('$lib/overlay/manager')
-	]);
+	svelte = await import('svelte');
+	Layout = (await import('./+layout.svelte')).default;
+	({ ssot } = await import('$lib/stores/ssot.svelte'));
+	({ entitlements } = await import('$lib/stores/entitlements.svelte'));
+	manager = await import('$lib/overlay/manager');
 });
 
 afterEach(() => {
