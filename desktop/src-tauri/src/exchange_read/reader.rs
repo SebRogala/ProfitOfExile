@@ -414,4 +414,55 @@ mod tests {
             );
         }
     }
+
+    const NO_COLON_PREFIX: &str = "Exchange read: RatioUnreadable branch=ratio-no-colon row=\"112 112\"";
+
+    /// The one log line `finish_logged` writes for a press whose top-row OCR
+    /// answered "112" at x 120 and "112" at x 10 (stock first, as OCR returns
+    /// them), each 30 px wide in the OCR's own pixels, from the 197x26 crop.
+    fn no_colon_refusal_log() -> Vec<String> {
+        use crate::exchange_read::finish_logged;
+        let box_at = |x| OcrLineBox { text: "112".into(), x, y: 58, w: 30, h: 42 };
+        let mut answers = answers(header_found(), &fixture_row("ember-for-chaos"), RowShape::TwoLines);
+        answers.insert("top-row", Ok(vec![box_at(120), box_at(10)]));
+        let (outcome, handle, _) = dispatched(answers);
+        let mut logs = Vec::new();
+        finish_logged(outcome, &handle, 1_700_000_000_123, &mut |_| {}, &mut |line| logs.push(line));
+        logs
+    }
+
+    mod keep_critical_log_prefix {
+        use super::*;
+
+        // keep:critical — silent: a log reader matching `branch=... row=...`
+        // stops matching once the OCR boxes are appended to the line.
+        #[test]
+        fn a_refusal_line_still_starts_with_the_branch_and_quoted_row() {
+            let logs = no_colon_refusal_log();
+            assert!(
+                matches!(logs.as_slice(), [line] if line.starts_with(NO_COLON_PREFIX)
+                    && !line[NO_COLON_PREFIX.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '"')),
+                "expected one line starting {NO_COLON_PREFIX:?} then a separator, got {logs:?}",
+            );
+        }
+    }
+
+    mod keep_regression {
+        use super::*;
+
+        // keep:regression — POE-535: a RatioUnreadable line showed only the
+        // joined row text, so how OCR split and placed the top row was lost.
+        #[test]
+        fn a_refusal_line_carries_each_top_row_ocr_line_box_and_the_crop_size() {
+            let logs = no_colon_refusal_log();
+            let [line] = logs.as_slice() else { panic!("expected exactly one diagnostic line, got {logs:?}") };
+            assert!(line.starts_with(NO_COLON_PREFIX), "prefix changed: {line:?}");
+            let mut rest = &line[NO_COLON_PREFIX.len()..];
+            for want in ["\"112\"", "10", "30", "\"112\"", "120", "30"] {
+                let at = rest.find(want).unwrap_or_else(|| panic!("{want} missing in join order after the prefix: {line:?}"));
+                rest = &rest[at + want.len()..];
+            }
+            assert!(line[NO_COLON_PREFIX.len()..].contains("197x26"), "crop size 197x26 missing after the prefix: {line:?}");
+        }
+    }
 }
