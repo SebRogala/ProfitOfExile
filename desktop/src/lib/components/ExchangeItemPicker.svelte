@@ -193,20 +193,11 @@
 		{/each}
 	</div>
 
-	<!-- Artboard deviation, deliberate: the artboard carries a fourth footnote
-	     saying the rules survive a restart. Dropped here — the filter bar's
-	     Categories/Items labels carry the Only/Hide tooltip that states it, and
-	     a footnote about storage is the one line in this block that is not
-	     about what the rules DO. -->
+	<!-- Artboard deviation, deliberate: the artboard's two rule footnotes (Two
+	     layers; Only/Hide) and its fourth footnote (rules survive a restart) are
+	     dropped — the filter bar's Categories/Items labels carry the Only/Hide
+	     tooltip that states them (POE-493). -->
 	<div class="footnotes">
-		<span>
-			<strong>Two layers.</strong> Categories are coarse — the buckets the in-game exchange lists
-			down its sidebar. An item rule overrides whatever its category says.
-		</span>
-		<span>
-			<strong>Only</strong> keeps plays that touch at least one match.
-			<strong>Hide</strong> drops plays that touch any match. Hide wins on conflict.
-		</span>
 		<span>An item matches in either role: the thing traded, or the currency it is quoted in.</span>
 	</div>
 </div>
@@ -400,9 +391,5 @@
 		font-size: 0.6875rem;
 		color: #6b7280;
 		line-height: 1.5;
-	}
-
-	.footnotes strong {
-		color: var(--color-lab-text-secondary);
 	}
 </style>
