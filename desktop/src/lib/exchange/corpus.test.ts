@@ -775,7 +775,7 @@ for (const { horizon, response } of FIXTURES) {
 				// `TestKeepCritical_LotRunCostBoundaries` (internal/exchange/
 				// plays_display_test.go). This side holds E8 as the doc states it
 				// (`docs/CURRENCY-EXCHANGE-ROW-INVARIANT.md` §3 (E8)): the run's gain is
-				// `expectedRoi · F`, and F equals N by no rule (`:144`).
+				// `expectedRoi · F`, and F equals N by no rule (§2 (Symbols, `F`)).
 				expect(run.gain).toBe(p.expectedRoi * run.flips);
 				expect(moneyColumns(p).expectedRoi).toBe(p.expectedRoi * posting.units);
 				expect(run.gain === moneyColumns(p).expectedRoi).toBe(run.flips === posting.units);
