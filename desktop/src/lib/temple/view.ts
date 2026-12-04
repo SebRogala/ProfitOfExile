@@ -191,9 +191,8 @@ export interface DoorWidgetView {
  * still carries the last advice and layout while `reading` is published, and
  * blanking them would take the only surface left in the room off the screen
  * for the length of the read. A portal line during the read drops the
- * `reading…` line while the previous diamond stays (`overlayShowsDoors` is
- * unchanged), and a press prepared before the portal line never shows the line
- * again: its landing keeps the status off `reading` (POE-550).
+ * `reading…` line. The diamond stays if the existing advice survives the START.
+ * A press prepared before the portal line lands without `reading` (POE-550).
  *
  * A RETRY ROUND draws no line (owner, 2026-09-11, reversing WI-1's acceptance
  * of the line coming back under the room it had just drawn). A retry is one
