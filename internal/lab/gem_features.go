@@ -10,7 +10,7 @@ import (
 // ComputeGemFeatures produces per-gem feature vectors from raw gem data, history,
 // and market context. It is a pure function with no side effects -- called from RunV2.
 // Filters to the gems isFontOutcome admits (eligibility.go — the Font pool
-// rules, which change there and not here) with Chaos > 5, plus cheaper gems cls
+// rules, which change there and not here) with Chaos above labTierCutoffChaos, plus cheaper gems cls
 // still classifies, so their cutoff membership persists.
 //
 // tradeCache is nil-safe: when nil, trade enrichment is skipped entirely.
