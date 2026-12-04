@@ -260,16 +260,17 @@ describe('go', () => {
 	});
 });
 
+async function sidebar(open: boolean, beta: boolean, enabled = false): Promise<string> {
+	const { render } = await import('svelte/server');
+	const { default: Sidebar } = await import('$lib/components/Sidebar.svelte');
+	const { entitlements } = await import('./entitlements.svelte');
+	const { ssot } = await import('./ssot.svelte');
+	entitlements.features = beta ? ['beta'] : [];
+	ssot.modules = { boss_loot: enabled };
+	return render(Sidebar, { props: { open, currentPath: '/boss-loot', onToggle: () => {} } }).body;
+}
+
 describe('Boss loot sidebar', () => {
-	async function sidebar(open: boolean, beta: boolean, enabled = false): Promise<string> {
-		const { render } = await import('svelte/server');
-		const { default: Sidebar } = await import('$lib/components/Sidebar.svelte');
-		const { entitlements } = await import('./entitlements.svelte');
-		const { ssot } = await import('./ssot.svelte');
-		entitlements.features = beta ? ['beta'] : [];
-		ssot.modules = { boss_loot: enabled };
-		return render(Sidebar, { props: { open, currentPath: '/boss-loot', onToggle: () => {} } }).body;
-	}
 
 	it.each([true, false])('shows Boss loot navigation with beta when expanded=%s', async (open) => {
 		const html = await sidebar(open, true);
@@ -384,5 +385,27 @@ describe('test isolation', () => {
 		vi.useRealTimers();
 		await new Promise((resolve) => setTimeout(resolve, 350));
 		expect(callsOf('set_ui_pref')).toEqual([]);
+	});
+});
+
+describe('Temple sidebar (POE-549)', () => {
+	// keep:regression — POE-549, Operator-reported: "Alva module is not present
+	// right away the same way as lab, only after identity loads." With no
+	// features granted yet (cold start, /api/device/me unanswered), Temple must
+	// already be in the sidebar like Lab.
+	it.each([true, false])('keep:regression shows the Temple entry and reader switch with no features when expanded=%s', async (open) => {
+		const html = await sidebar(open, false);
+		expect(html).toMatch(open ? /nav-item[^>]*>.*?<span>Temple<\/span>/s : /title="Temple of Atzoatl"/);
+		expect(html).toMatch(/<button[^>]*title="Temple reader:/);
+	});
+
+	// keep:critical — silent consequence: a gate removal that also unhides
+	// Mercenaries, Currency Exchange or a beta module ships a hidden module to
+	// every stable device with no error.
+	it.each([true, false])('keep:critical keeps Mercenaries, Exchange and beta modules hidden with no features when expanded=%s', async (open) => {
+		const html = await sidebar(open, false);
+		for (const hidden of ['Mercenaries', 'Currency Exchange', 'Harvest Flipping', 'Merc OCR', 'Boss loot']) {
+			expect(html).not.toContain(hidden);
+		}
 	});
 });
