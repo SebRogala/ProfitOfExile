@@ -14,6 +14,9 @@ import { LAB_WINDOW_LABEL, MERCENARY_WINDOW_LABEL, PROMPT_WINDOW_LABEL, TEMPLE_W
 
 const ALL_GRANTS = { merc: true, temple: true, beta: true };
 const NO_GRANTS = { merc: false, temple: false, beta: false };
+const NO_MERC = { merc: false, temple: true, beta: false };
+const MERC_ONLY = { merc: true, temple: false, beta: false };
+const NO_BETA = { merc: true, temple: true, beta: false };
 const FILL: WidgetSpec = {
 	id: 'test.fill',
 	module: 'test',
@@ -62,25 +65,27 @@ describe('the Overlay Positions groups', () => {
 	});
 
 	it('drops the whole Merc group, widget row included, without the merc feature', () => {
-		const groups = overlayGroups({ merc: false, temple: true, beta: false });
+		const groups = overlayGroups(NO_MERC);
 		expect(groups.map((group) => group.heading)).toEqual(['Lab', 'Temple', 'Read prompt']);
 		expect(groups.flatMap((group) => group.widgets.map((row) => row.spec.id))).not.toContain(
 			'mercenary.verdict'
 		);
 	});
 
-	it('drops the whole Temple group without the temple feature', () => {
-		expect(overlayGroups({ merc: true, temple: false, beta: false }).map((group) => group.heading)).toEqual([
+	// keep:regression (POE-549)
+	it('lists the Temple group without the temple feature', () => {
+		expect(overlayGroups(MERC_ONLY).map((group) => group.heading)).toEqual([
 			'Lab',
 			'Merc',
+			'Temple',
 			'Read prompt'
 		]);
 	});
 
 	it('still lists Lab and the read prompt for a device with no features at all', () => {
-		// The lab overlays and the read prompt are ungated; a device that lost
-		// every grant must not lose the sections it always had.
-		expect(overlayGroups(NO_GRANTS).map((group) => group.heading)).toEqual(['Lab', 'Read prompt']);
+		// The lab overlays, Temple and the read prompt are ungated; a device that
+		// lost every grant must not lose the sections it always had.
+		expect(overlayGroups(NO_GRANTS).map((group) => group.heading)).toEqual(['Lab', 'Temple', 'Read prompt']);
 	});
 
 	it('takes the Temple rows from the widget registry rather than a second list', () => {
@@ -215,7 +220,7 @@ describe('whether another widget Configure session may be started', () => {
 
 describe('Boss loot placement group', () => {
 	it('omits the whole group without beta', () => {
-		expect(overlayGroups({ merc: true, temple: true, beta: false }).map((group) => group.heading))
+		expect(overlayGroups(NO_BETA).map((group) => group.heading))
 			.toEqual(['Lab', 'Merc', 'Temple', 'Read prompt']);
 	});
 

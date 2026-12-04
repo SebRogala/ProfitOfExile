@@ -450,10 +450,10 @@ function ssotSnapshot(
 	};
 }
 
-/** Mount Settings as the open view, with Temple and Merc entitled and the backend's snapshot applied. */
+/** Mount Settings as the open view, with Merc entitled and the backend's snapshot applied. */
 async function mountSettings(): Promise<void> {
-	const { entitlements, TEMPLE_FEATURE, MERC_FEATURE } = await import('$lib/stores/entitlements.svelte');
-	entitlements.features = [TEMPLE_FEATURE, MERC_FEATURE];
+	const { entitlements, MERC_FEATURE } = await import('$lib/stores/entitlements.svelte');
+	entitlements.features = [MERC_FEATURE];
 	(await import('$lib/stores/navigation.svelte')).nav.go('/settings');
 	app = mount(SettingsPage, { target: document.body });
 	await settle();
@@ -613,5 +613,21 @@ describe('SettingsPage OCR Regions mode', () => {
 		expect(modeWrites()).toEqual([{ mode: 'manual' }, { mode: 'manual' }]);
 		expect(squash(section('OCR Regions'))).not.toContain('Game monitor unknown');
 		expect(regionMode()).toBe('Manual');
+	});
+});
+
+describe('SettingsPage Overlay Positions', () => {
+	afterEach(() => {
+		ipc.handlers = {};
+	});
+
+	// keep:regression (POE-549)
+	it('lists the Temple overlay group in Overlay Positions without the temple feature', async () => {
+		const auto = { screen: screenSlice(3440, 1440), auto: AUTO_3440, manual: null, warning: null };
+		serve(ssotSnapshot('auto', auto, AUTO_3440), autoRows(AUTO_3440.lab));
+		await mountSettings();
+
+		const headings = [...(section('Overlay Positions')?.querySelectorAll('h3.group-heading') ?? [])].map(squash);
+		expect(headings).toEqual(['Lab', 'Merc', 'Temple', 'Read prompt']);
 	});
 });
