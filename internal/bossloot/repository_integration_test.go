@@ -446,3 +446,232 @@ func TestRepositoryStatsIsolateProfileVersions(t *testing.T) {
 		})
 	}
 }
+
+func ownerGroupFixture(t *testing.T) (*Repository, *pgxpool.Pool, string, string) {
+	t.Helper()
+	r, pool, a := repoFixture(t)
+	_, _, b := repoFixture(t)
+	ctx := context.Background()
+	var ownerID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO owners DEFAULT VALUES RETURNING id`).Scan(&ownerID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM owners WHERE id=$1`, ownerID); err != nil {
+			t.Error(err)
+		}
+	})
+	tag, err := pool.Exec(ctx, `UPDATE devices SET owner_id=$1 WHERE fingerprint = ANY($2)`, ownerID, []string{a, b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag.RowsAffected() != 2 {
+		t.Fatalf("linked %d fixture devices, want 2", tag.RowsAffected())
+	}
+	return r, pool, a, b
+}
+
+func ownerGroupNew(seed string) Submit {
+	return Submit{Profile: testProfile, Mode: "new", Seed: ptr(seed), Items: Items{Quantities: map[string]int64{}, Counted: []string{}}}
+}
+
+func TestRepositoryOwnerGroupSharesSequenceAndList(t *testing.T) {
+	t.Run("keep:happy", func(t *testing.T) {
+		r, _, a, b := ownerGroupFixture(t)
+		ctx := context.Background()
+		scope := league.Historical("Mirage")
+		first, err := r.Submit(ctx, scope, a, ownerGroupNew("device-a"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first.Run.Run != 1 {
+			t.Fatalf("A's run number = %d, want 1", first.Run.Run)
+		}
+		second, err := r.Submit(ctx, scope, b, ownerGroupNew("device-b"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if second.Run.Run != 2 {
+			t.Fatalf("B's run number = %d, want 2", second.Run.Run)
+		}
+		for _, device := range []string{a, b} {
+			page, err := r.ListCumulative(ctx, device, testProfile, 1, 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := make(map[string]int64)
+			for _, run := range page.Items {
+				listed[run.ID] = run.Run
+			}
+			if page.Total != 2 || len(page.Items) != 2 || listed[first.Run.ID] != 1 || listed[second.Run.ID] != 2 {
+				t.Fatalf("device %s list = %+v, want both group runs", device, page)
+			}
+		}
+		stats, err := r.StatsCumulative(ctx, b, testProfile, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stats.Runs != 2 || stats.NextRun != 3 {
+			t.Fatalf("B's own stats: runs = %d, nextRun = %d, want 2 and 3", stats.Runs, stats.NextRun)
+		}
+	})
+}
+
+func TestRepositoryOwnerGroupMemberEditsMergesAndDeletesPeerRun(t *testing.T) {
+	t.Run("keep:happy", func(t *testing.T) {
+		r, _, a, b := ownerGroupFixture(t)
+		ctx := context.Background()
+		scope := league.Historical("Mirage")
+		first := submitFixture(t, r, a, scope, map[string]int64{"Urn": 1}, []string{"Urn", "Cane"})
+		edit := Items{Quantities: map[string]int64{"Urn": 2}, Counted: first.Items.Counted}
+		updated, err := r.EditOwned(ctx, b, first.ID, first.Version, edit)
+		if err != nil {
+			t.Fatalf("B editing A's run: %v", err)
+		}
+		if updated.ID != first.ID || updated.Version != first.Version+1 || !reflect.DeepEqual(updated.Items, edit) {
+			t.Fatalf("B's edit = %+v, want updated quantities on A's run", updated)
+		}
+		quantities := map[string]int64{"Cane": 1}
+		merged, err := r.Submit(ctx, scope, b, mergeFixture(updated, quantities, "Cane"))
+		if err != nil {
+			t.Fatalf("B merging A's latest run: %v", err)
+		}
+		if merged.Run.ID != first.ID || merged.Run.League != first.League || merged.Run.Version != updated.Version+1 ||
+			!reflect.DeepEqual(merged.Run.Items, Items{Quantities: quantities, Counted: first.Items.Counted}) {
+			t.Fatalf("B's merge = %+v, want merged quantities on A's original run", merged.Run)
+		}
+		if err := r.DeleteOwned(ctx, b, first.ID, merged.Run.Version); err != nil {
+			t.Fatalf("B deleting A's run: %v", err)
+		}
+		page, err := r.ListCumulative(ctx, a, testProfile, 1, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != 0 || len(page.Items) != 0 {
+			t.Fatalf("A's list after B's delete = %+v, want empty", page)
+		}
+	})
+}
+
+func TestRepositoryOwnerGroupConcurrentNewGetsDistinctNumbers(t *testing.T) {
+	// keep:critical — duplicate numbers silently split the owner's run sequence.
+	t.Run("keep:critical", func(t *testing.T) {
+		r, pool, a, b := ownerGroupFixture(t)
+		ctx := context.Background()
+		scope := league.Historical("Mirage")
+		start := make(chan struct{})
+		results := make(chan error, 2)
+		for _, device := range []string{a, b} {
+			go func() {
+				<-start
+				_, err := r.Submit(ctx, scope, device, ownerGroupNew(device))
+				results <- err
+			}()
+		}
+		close(start)
+		for range 2 {
+			if err := <-results; err != nil {
+				t.Errorf("concurrent new run: %v", err)
+			}
+		}
+		var numbers []int64
+		if err := pool.QueryRow(ctx, `SELECT array_agg(run_number::bigint ORDER BY run_number) FROM boss_loot_runs WHERE device_id = ANY($1)`, []string{a, b}).Scan(&numbers); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(numbers, []int64{1, 2}) {
+			t.Fatalf("stored group run numbers = %v, want [1 2]", numbers)
+		}
+	})
+}
+
+func TestRepositoryUnlinkedDeviceCannotMutateAnotherDevicesRun(t *testing.T) {
+	// keep:critical — a foreign device could corrupt or delete a recorded run.
+	t.Run("keep:critical", func(t *testing.T) {
+		r, _, c := repoFixture(t)
+		_, _, d := repoFixture(t)
+		ctx := context.Background()
+		original := submitFixture(t, r, d, league.Historical("Mirage"), map[string]int64{"Urn": 1}, []string{"Urn"})
+		edit := Items{Quantities: map[string]int64{"Urn": 2}, Counted: original.Items.Counted}
+		if _, err := r.EditOwned(ctx, c, original.ID, original.Version, edit); !errors.Is(err, ErrNotFound) {
+			t.Errorf("foreign edit = %v, want %v", err, ErrNotFound)
+		}
+		if err := r.DeleteOwned(ctx, c, original.ID, original.Version); !errors.Is(err, ErrNotFound) {
+			t.Errorf("foreign delete = %v, want %v", err, ErrNotFound)
+		}
+		page, err := r.ListCumulative(ctx, d, testProfile, 1, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != 1 || len(page.Items) != 1 || !reflect.DeepEqual(page.Items[0], original) {
+			t.Fatalf("D's list = %+v, want unchanged run %+v", page, original)
+		}
+	})
+}
+
+func TestRepositoryOwnedEditRetriesAfterDeadlockAbort(t *testing.T) {
+	// keep:critical — a retention deadlock can drop a user's edit.
+	t.Run("keep:critical", func(t *testing.T) {
+		r, pool, dev := repoFixture(t)
+		original := submitFixture(t, r, dev, league.Historical("Mirage"), map[string]int64{"Urn": 1}, []string{"Urn"})
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(context.Background())
+		if _, err := tx.Exec(ctx, `UPDATE boss_loot_runs SET version=version WHERE id=$1`, original.ID); err != nil {
+			t.Fatal(err)
+		}
+		edit := Items{Quantities: map[string]int64{"Urn": 2}, Counted: original.Items.Counted}
+		result := make(chan error, 1)
+		go func() {
+			defer close(result)
+			_, err := r.EditOwned(ctx, dev, original.ID, original.Version, edit)
+			result <- err
+		}()
+		defer func() {
+			cancel()
+			_ = tx.Rollback(context.Background())
+			<-result
+		}()
+
+		// Observe the edit waiting on this transaction before taking the device lock.
+		ticker := time.NewTicker(5 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			var blocked bool
+			err := tx.QueryRow(ctx, `SELECT EXISTS (
+				SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+			)`).Scan(&blocked)
+			if err != nil {
+				t.Fatalf("polling for the blocked edit: %v", err)
+			}
+			if blocked {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("waiting for the blocked edit: %v", ctx.Err())
+			case <-ticker.C:
+			}
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM devices WHERE fingerprint=$1 FOR UPDATE`, dev); err != nil {
+			t.Fatalf("retention device lock: %v", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-result; err != nil {
+			t.Fatalf("edit after lock contention: %v", err)
+		}
+		page, err := r.ListCumulative(ctx, dev, testProfile, 1, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != original.ID ||
+			page.Items[0].Version != original.Version+1 || !reflect.DeepEqual(page.Items[0].Items, edit) {
+			t.Fatalf("stored edit = %+v, want updated quantities and version %d", page, original.Version+1)
+		}
+	})
+}
