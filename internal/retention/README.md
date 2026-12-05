@@ -21,8 +21,8 @@ devices keep only their ban record. It does not expire league market data.
 
 - POE-396: two calendar years (`RetentionYears`), so the cutoff is the same
   date two years back across leap days. Identified devices (alias or role) are
-  deleted too; inactive banned devices keep their row with `alias` and
-  `app_version` cleared and `role` reset to `user` (`clearBannedDevicesSQL`).
+  deleted too. Inactive banned devices keep their ban record
+  (`clearBannedDevicesSQL`).
 - [ADR-034](../../docs/adr/034-market-data-is-retained-for-21-days.md):
   market-data retention is a separate policy, not this job.
 
@@ -34,6 +34,8 @@ devices keep only their ban record. It does not expire league market data.
 - `boss_loot_runs` is unlinked from deleted devices by its `ON DELETE SET NULL`
   foreign key, not by an explicit statement, so `Counts.BossLootRuns` counts
   only the age-based nulling.
+- `Counts.LinkCodes` counts directly deleted expired link codes. See the
+  [device retention policy](../../docs/DATA-RETENTION.md#devices).
 - A failed run is logged and retried on the next tick; `Run` never returns an
   error.
 

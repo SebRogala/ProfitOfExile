@@ -20,6 +20,7 @@ import (
 // Every one is built unconditionally: NewRouter registers a route family only
 // when its dependency is non-nil.
 type routerDeps struct {
+	DeviceLinkLimits *handlers.DeviceLinkLimits
 	BossLoot         *handlers.BossLoot
 	LabRunRepo       *lab.LabRunRepository
 	FontSessionRepo  *lab.FontSessionRepository
@@ -38,6 +39,7 @@ func newRouterDeps(pool *pgxpool.Pool, scope league.Scope, mercureURL, mercureSe
 		handlers.DefaultBossLootRateLimitDevices,
 	)
 	return routerDeps{
+		DeviceLinkLimits: handlers.NewDeviceLinkLimits(),
 		BossLoot:         handlers.NewBossLoot(bossloot.NewRepository(pool), scope, bossLootLimiter),
 		LabRunRepo:       lab.NewLabRunRepository(pool),
 		FontSessionRepo:  lab.NewFontSessionRepository(pool),
@@ -78,6 +80,7 @@ func knownGemFunc(repo *trade.Repository) func(context.Context, league.Scope, st
 }
 
 func (d routerDeps) applyTo(cfg *server.RouterConfig) {
+	cfg.DeviceLinkLimits = d.DeviceLinkLimits
 	cfg.BossLoot = d.BossLoot
 	cfg.LabRunRepo = d.LabRunRepo
 	cfg.FontSessionRepo = d.FontSessionRepo

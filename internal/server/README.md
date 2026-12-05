@@ -37,6 +37,21 @@ One constructor per route, registered in `NewRouter`. `cmd/server` also uses
 `DeviceFromContext`. Handlers that need a device read it through
 `DeviceFromContext`.
 
+## Device linking
+
+- `POST /api/device/link-code` issues a single-use code with its expiry.
+  Reissuing replaces the previous code. Codes expire after 10 minutes.
+- `POST /api/device/link` accepts a code and an `apply` boolean. Preview rolls back
+  the transaction and keeps the code. Apply consumes it and links the devices.
+  The response reports run counts and flags likely duplicates by their new numbers.
+  All runs are kept. A joiner in a different owner group receives `already_linked`.
+- `GET /api/device/group` returns the caller's group in first-seen order.
+  Each entry contains an alias and a flag for the calling device.
+
+Both POST routes share a per-device budget of 10 requests per 10 minutes.
+Preview and apply also share a process-wide budget of 300 per 10 minutes.
+Exhaustion returns 429 with `Retry-After`.
+
 ## Owner decisions
 
 - ADR-008: HTTP transport stays in `internal/server`; behavior stays in its

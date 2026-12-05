@@ -90,6 +90,8 @@ type RouterConfig struct {
 	// DeviceRepo is the device repository for fingerprint-based identity.
 	// May be nil — device middleware is skipped when nil.
 	DeviceRepo *device.Repository
+	// DeviceLinkLimits holds the shared process budgets for device linking.
+	DeviceLinkLimits *handlers.DeviceLinkLimits
 	// FenceChecker reports the liveness of the server's process fence (the held
 	// advisory-lock connection). May be nil — health then reflects the DB ping
 	// alone. A failed check degrades /api/health to 503, which stays the HTTP
@@ -249,6 +251,15 @@ func NewRouter(pinger handlers.Pinger, frontendFS fs.FS, cfg RouterConfig) http.
 
 	if cfg.DeviceRepo != nil {
 		r.Post("/api/device/identify", handlers.DeviceIdentify(cfg.DeviceRepo))
+		if cfg.Pool != nil {
+			limits := cfg.DeviceLinkLimits
+			if limits == nil {
+				limits = handlers.NewDeviceLinkLimits()
+			}
+			r.Post("/api/device/link-code", handlers.DeviceLinkCode(cfg.DeviceRepo, limits))
+			r.Post("/api/device/link", handlers.DeviceLink(cfg.Pool, limits))
+			r.Get("/api/device/group", handlers.DeviceGroup(cfg.DeviceRepo))
+		}
 	}
 
 	// Both trade routes share name membership and dictionary warmth. Keep it

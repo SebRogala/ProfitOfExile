@@ -24,8 +24,9 @@ type Counts struct {
 	LabRuns        int64 // device_id nulled
 	BossLootRuns   int64 // device_id nulled by age (rows of deleted devices are nulled by the FK and not counted)
 	MercTemplates  int64 // device_id nulled
+	LinkCodes      int64 // expired codes deleted directly
 	DevicesDeleted int64 // inactive, not banned
-	DevicesCleared int64 // inactive banned: alias/app_version cleared, role reset
+	DevicesCleared int64 // inactive banned: alias/app_version/owner_id cleared, role reset
 }
 
 // Purger applies the retention policy in one transaction per run.
@@ -65,9 +66,9 @@ const (
 	// boss_loot_runs follows via its ON DELETE SET NULL foreign key.
 	deleteDevicesSQL = `DELETE FROM devices WHERE fingerprint = ANY($1)`
 
-	clearBannedDevicesSQL = `UPDATE devices SET alias = NULL, app_version = NULL, role = 'user'
+	clearBannedDevicesSQL = `UPDATE devices SET alias = NULL, app_version = NULL, owner_id = NULL, role = 'user'
 		WHERE banned AND last_seen < $1
-		  AND (alias IS NOT NULL OR app_version IS NOT NULL OR role <> 'user')`
+		  AND (alias IS NOT NULL OR app_version IS NOT NULL OR owner_id IS NOT NULL OR role <> 'user')`
 )
 
 // Purge applies the policy once, all statements in one transaction.
@@ -75,6 +76,12 @@ func (p *Purger) Purge(ctx context.Context) (Counts, error) {
 	cutoff := p.Cutoff()
 	var c Counts
 	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		expired, err := tx.Exec(ctx, `DELETE FROM device_link_codes WHERE expires_at < now()`)
+		if err != nil {
+			return fmt.Errorf("delete expired device link codes: %w", err)
+		}
+		c.LinkCodes = expired.RowsAffected()
+
 		exec := func(dst *int64, sql string, arg any) error {
 			tag, err := tx.Exec(ctx, sql, arg)
 			if err != nil {
@@ -161,6 +168,7 @@ func (p *Purger) runOnce(ctx context.Context) {
 		"labRuns", c.LabRuns,
 		"bossLootRuns", c.BossLootRuns,
 		"mercTemplates", c.MercTemplates,
+		"linkCodes", c.LinkCodes,
 		"devicesDeleted", c.DevicesDeleted,
 		"devicesCleared", c.DevicesCleared,
 	)

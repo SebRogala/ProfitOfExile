@@ -1,6 +1,6 @@
 # Device data retention — the purge job and its period
 
-**Status:** current implemented behavior, POE-396.
+**Status:** current implemented behavior, POE-396 and POE-359.
 
 **Canonical for:** how long rows stay linked to a device, and when devices are deleted.
 
@@ -34,10 +34,12 @@ anonymised runs; they stay in run and item totals.
   rows in the tables above are unlinked first; `boss_loot_runs` follows via its
   `ON DELETE SET NULL` foreign key.
 - A banned device not seen for two years keeps `fingerprint`, `banned`,
-  `first_seen` and `last_seen`; `alias` and `app_version` are cleared and
-  `role` is reset to `user`.
+  `first_seen` and `last_seen`. The purge clears `alias`, `app_version` and
+  `owner_id` and resets `role` to `user`.
 - Deleting a device also removes its owner link. The `owners` row remains and
   holds only an ID and creation time, with no personal data.
+- The purge deletes expired device link codes. Deleting a device also removes
+  any code it issued. Redemption requires an issuer inside the retention period.
 
 ## Schedule
 

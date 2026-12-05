@@ -14,11 +14,13 @@ auto-registered. HTTP handling lives in `internal/server/middleware`
 `DeviceIdentify`).
 
 The nullable `devices.owner_id` column can associate devices with an owner.
-Admins can link devices under one owner. Boss loot uses one run sequence
-per group and treats each unlinked device as its own group. Owner grouping
-is independent of device authentication.
+Players and admins can link devices under one owner. Boss loot uses one run
+sequence per group and treats each unlinked device as its own group.
 
 ## Link devices
+
+Players issue a single-use code and redeem it from their other device. See the
+[device linking API](../server/README.md#device-linking).
 
 Run `promote link <prefix>...` to preview how runs across the entire owner
 group would be renumbered by date. The preview flags likely duplicates and
@@ -44,6 +46,8 @@ Import historical boss loot before linking. See the
   owners before devices and rechecks ownership before any assignment.
   `LinkOwner` uses that resolution to assign the devices in the same transaction.
 - `bossloot.RenumberGroup` applies the whole group's run sequence in that transaction.
+- `IssueLinkCode`, `ConsumeLinkCode`, `CheckLink` and `GroupDevices` support
+  self-linking and the caller's group lookup.
 - `Upserter` (middleware) and `AliasSetter` (`DeviceIdentify`) — narrow
   interfaces the server packages depend on.
 - `Entitlements` and the `Role*`, `Channel*`, `Feature*` constants — used by
