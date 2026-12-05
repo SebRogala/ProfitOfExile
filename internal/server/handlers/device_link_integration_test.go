@@ -394,6 +394,11 @@ type linkApplyTracer struct {
 	mu       sync.Mutex
 	consumes [2]int
 	started  chan struct{}
+	release  sync.Once
+}
+
+func (tr *linkApplyTracer) releaseBarrier() {
+	tr.release.Do(func() { close(tr.started) })
 }
 
 func (tr *linkApplyTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
@@ -405,7 +410,7 @@ func (tr *linkApplyTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, dat
 	tr.mu.Lock()
 	tr.consumes[i]++
 	if tr.consumes == [2]int{1, 1} {
-		close(tr.started)
+		tr.releaseBarrier()
 	}
 	tr.mu.Unlock()
 	// Both requests enter their transactions before either consumes a code.
@@ -431,18 +436,25 @@ func TestKeepCriticalDeviceLinkConcurrentJoins(t *testing.T) {
 	}
 	hard := []int64{f.addRun(d, "Hard", 1, 1, "d2"), f.addRun(c, "Hard", 1, 2, "c2")}
 	codes := [2]string{f.issue(a), f.issue(d)}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	var responses [2]*httptest.ResponseRecorder
 	var wg sync.WaitGroup
 	for i, joining := range []string{b, c} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ctx := context.WithValue(context.Background(), linkApplyKey{}, i)
-			responses[i] = f.serve(ctx, http.MethodPost, "/api/device/link", joining, linkBody(codes[i], true))
+			defer tracer.releaseBarrier()
+			requestCtx := context.WithValue(ctx, linkApplyKey{}, i)
+			responses[i] = f.serve(requestCtx, http.MethodPost, "/api/device/link", joining, linkBody(codes[i], true))
 		}()
 	}
 	wg.Wait()
 	for i, w := range responses {
+		if w.Code != http.StatusOK {
+			t.Errorf("apply %d: status = %d, want %d, response: %s", i, w.Code, http.StatusOK, w.Body)
+			continue
+		}
 		var result linkResult
 		linkResponse(t, w, http.StatusOK, &result)
 		if result.Linked == nil || !*result.Linked || tracer.consumes[i] != 1 {
@@ -483,6 +495,8 @@ func TestKeepCriticalDeviceLinkInvalidCode(t *testing.T) {
 
 // A missing global budget would silently remove the shared guessing defence.
 func TestKeepCriticalDeviceLinkGlobalLimit(t *testing.T) {
+	const budget = 300
+	const tokenInterval = 10 * time.Minute / budget
 	f := newLinkFixture(t, nil)
 	issuer := f.addDevice("Synthetic issuer")
 	code := f.issue(issuer)
@@ -494,78 +508,42 @@ func TestKeepCriticalDeviceLinkGlobalLimit(t *testing.T) {
 	for i := range workers {
 		workers[i] = f.addDevice(fmt.Sprintf("Synthetic worker %d", i))
 	}
-	probes := make([]string, 8)
-	for i := range probes {
-		probes[i] = f.addDevice(fmt.Sprintf("Synthetic probe %d", i))
-	}
+	probe := f.addDevice("Synthetic probe")
 	control := f.addDevice("Synthetic control")
 	before := f.snapshot()
+	started := time.Now()
 	var baseline linkResult
 	linkResponse(t, f.serve(context.Background(), http.MethodPost, "/api/device/link", control, linkBody(code, false)), http.StatusOK, &baseline)
 	assertLinkMembers(t, baseline.Devices, "Synthetic control", "Synthetic issuer", "Synthetic control")
+	if baseline.Linked == nil || *baseline.Linked {
+		t.Error("valid control preview should report linked=false")
+	}
 
-	burst := func(requests int, probe bool) (blocked, unexpected int) {
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-		start := make(chan struct{})
-		for i, worker := range workers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				<-start
-				for j := range requests {
-					body := linkBody(unissued, (i+j)%2 == 0)
-					w := f.serve(context.Background(), http.MethodPost, "/api/device/link", worker, body)
-					if w.Code != http.StatusTooManyRequests && (w.Code != http.StatusNotFound || !hasLinkError(w, "code_invalid")) {
-						mu.Lock()
-						unexpected++
-						mu.Unlock()
-					}
+	// The successful control preview spent the first global token.
+	var wg sync.WaitGroup
+	for i, worker := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for spend := i; spend < budget-1; spend += len(workers) {
+				apply := (i+spend/len(workers))%2 == 0
+				w := f.serve(context.Background(), http.MethodPost, "/api/device/link", worker, linkBody(unissued, apply))
+				if w.Code != http.StatusNotFound || !hasLinkError(w, "code_invalid") {
+					t.Errorf("spend %d (apply=%t): status = %d, want 404 code_invalid", spend+2, apply, w.Code)
 				}
-			}()
-		}
-		if probe {
-			for _, joining := range probes {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					<-start
-					w := f.serve(context.Background(), http.MethodPost, "/api/device/link", joining, linkBody(code, false))
-					switch w.Code {
-					case http.StatusTooManyRequests:
-						wait, err := strconv.Atoi(w.Header().Get("Retry-After"))
-						mu.Lock()
-						if err == nil && wait > 0 {
-							blocked++
-						} else {
-							unexpected++
-						}
-						mu.Unlock()
-					case http.StatusOK:
-						var response linkResult
-						if json.Unmarshal(w.Body.Bytes(), &response) != nil || response.Linked == nil || *response.Linked || len(response.Devices) != 2 {
-							mu.Lock()
-							unexpected++
-							mu.Unlock()
-						}
-					default:
-						mu.Lock()
-						unexpected++
-						mu.Unlock()
-					}
-				}()
 			}
-		}
-		close(start)
-		wg.Wait()
-		return blocked, unexpected
+		}()
 	}
-	if _, unexpected := burst(8, false); unexpected != 0 {
-		t.Fatalf("global budget setup returned %d unexpected responses", unexpected)
+	wg.Wait()
+
+	w := f.serve(context.Background(), http.MethodPost, "/api/device/link", probe, linkBody(code, false))
+	if elapsed := time.Since(started); elapsed >= tokenInterval {
+		t.Errorf("global budget check took %s, want less than the %s refill interval", elapsed, tokenInterval)
 	}
-	blocked, unexpected := burst(1, true)
-	if blocked == 0 || unexpected != 0 {
-		t.Errorf("valid code probes blocked with Retry-After = %d, unexpected responses = %d; want at least one blocked and zero unexpected", blocked, unexpected)
+	wait, err := strconv.Atoi(w.Header().Get("Retry-After"))
+	if w.Code != http.StatusTooManyRequests || err != nil || wait <= 0 {
+		t.Errorf("valid code after %d spends: status = %d, Retry-After = %q; want 429 with positive Retry-After",
+			budget, w.Code, w.Header().Get("Retry-After"))
 	}
 	f.assertUnchanged(before)
 }
