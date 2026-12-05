@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"profitofexile/internal/device"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -39,7 +41,7 @@ type LabRunSummary struct {
 	HasGoldenDoor  bool
 }
 
-// LabRunStats aggregates a device's runs. Averages are unrounded; zero when
+// LabRunStats aggregates the selected runs. Averages are unrounded; zero when
 // there are no runs (or no kill times).
 type LabRunStats struct {
 	AvgSeconds      float64
@@ -152,12 +154,13 @@ func (r *LabRunRepository) Store(ctx context.Context, deviceID string, run LabRu
 	return runID, nil
 }
 
-// List returns the device's newest runs (at most limit) and stats over all of
-// its runs. A non-empty difficulty filters both. Errors are *LabRunListError.
+// List returns the caller's owner-group runs (or its own runs when unlinked),
+// newest first up to limit, and stats over all matching runs.
+// A non-empty difficulty filters both. Errors are *LabRunListError.
 // The returned slice is never nil.
 func (r *LabRunRepository) List(ctx context.Context, deviceID, difficulty string, limit int) ([]LabRunSummary, LabRunStats, error) {
-	query := `SELECT id, difficulty, strategy, started_at, elapsed_seconds, kill_seconds, room_count, has_golden_door
-		FROM lab_runs WHERE device_id = $1`
+	groupRuns := ` FROM lab_runs WHERE device_id IN (` + device.GroupDevicesSQL("$1") + `)`
+	query := `SELECT id, difficulty, strategy, started_at, elapsed_seconds, kill_seconds, room_count, has_golden_door` + groupRuns
 	args := []any{deviceID}
 
 	nextParam := 2
@@ -194,8 +197,7 @@ func (r *LabRunRepository) List(ctx context.Context, deviceID, difficulty string
 			COALESCE(MIN(elapsed_seconds), 0),
 			COALESCE(AVG(kill_seconds), 0),
 			COALESCE(MIN(kill_seconds), 0),
-			COUNT(*)
-		FROM lab_runs WHERE device_id = $1`
+			COUNT(*)` + groupRuns
 	statsArgs := []any{deviceID}
 	if difficulty != "" {
 		statsQuery += ` AND difficulty = $2`
