@@ -88,12 +88,16 @@ func runLink(ctx context.Context, pool *pgxpool.Pool, args []string, out io.Writ
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() == 0 {
+	prefixes := flags.Args()
+	if len(prefixes) == 0 {
 		return errors.New("usage: promote link [--apply] <prefix>...")
+	}
+	if slices.Contains(prefixes, "") {
+		return errors.New("device prefix cannot be empty")
 	}
 	var err error
 	for range 2 {
-		err = linkDevices(ctx, pool, flags.Args(), *apply, out)
+		err = linkDevices(ctx, pool, prefixes, *apply, out)
 		if !errors.Is(err, device.ErrOwnerChanged) {
 			break
 		}
@@ -116,7 +120,15 @@ func linkDevices(ctx context.Context, pool *pgxpool.Pool, prefixes []string, app
 	for _, prefix := range prefixes {
 		d, err := repo.GetByPrefix(ctx, prefix)
 		if err != nil {
-			return fmt.Errorf("look up device %q: %w", shortFingerprint(prefix), err)
+			short := shortFingerprint(prefix)
+			switch {
+			case errors.Is(err, device.ErrNotFound):
+				return fmt.Errorf("look up device %q: %w", short, device.ErrNotFound)
+			case errors.Is(err, device.ErrAmbiguousPrefix):
+				return fmt.Errorf("look up device %q: %w", short, device.ErrAmbiguousPrefix)
+			default:
+				return fmt.Errorf("database lookup failed for device %q", short)
+			}
 		}
 		fingerprints = append(fingerprints, d.Fingerprint)
 	}
