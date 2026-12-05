@@ -79,6 +79,66 @@ func (w *world) purger() *Purger {
 	return &Purger{pool: w.pool, now: func() time.Time { return fixedNow }}
 }
 
+// Keeping banned ownership silently retains a link past the retention cutoff.
+func TestKeepCriticalPurgeClearsExpiredDeviceLinks(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	var owner int64
+	if err := w.pool.QueryRow(ctx, `INSERT INTO owners DEFAULT VALUES RETURNING id`).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := w.pool.Exec(ctx, `DELETE FROM owners WHERE id = $1`, owner); err != nil {
+			t.Error(err)
+		}
+	})
+	banned := w.device("banned-link", w.purger().Cutoff().Add(-time.Hour), deviceSpec{banned: true})
+	peer := w.device("active-peer", fixedNow, deviceSpec{})
+	w.exec(`UPDATE devices SET owner_id = $1 WHERE fingerprint = ANY($2)`, owner, []string{banned, peer})
+	w.exec(`UPDATE devices SET app_version = NULL WHERE fingerprint = $1`, banned)
+
+	var hasCodes bool
+	if err := w.pool.QueryRow(ctx, `SELECT to_regclass('device_link_codes') IS NOT NULL`).Scan(&hasCodes); err != nil {
+		t.Fatal(err)
+	}
+	if hasCodes {
+		w.exec(`INSERT INTO device_link_codes (code, device_fingerprint, expires_at) VALUES
+			($1, $2, now() - interval '1 minute'), ($3, $4, now() + interval '10 minutes')`,
+			w.tag+"-expired", banned, w.tag+"-live", peer)
+	}
+
+	w.purge()
+	var bannedOwner, peerOwner *int64
+	if err := w.pool.QueryRow(ctx, `SELECT owner_id FROM devices WHERE fingerprint = $1 AND banned`, banned).Scan(&bannedOwner); err != nil {
+		t.Fatalf("banned device must retain its ban row: %v", err)
+	}
+	if bannedOwner != nil {
+		t.Errorf("purge left the inactive banned device linked to owner %d", *bannedOwner)
+	}
+	if err := w.pool.QueryRow(ctx, `SELECT owner_id FROM devices WHERE fingerprint = $1 AND NOT banned`, peer).Scan(&peerOwner); err != nil {
+		t.Fatalf("active linked peer must survive purge: %v", err)
+	}
+	if peerOwner == nil || *peerOwner != owner {
+		t.Errorf("purge changed the active peer's link; want owner %d", owner)
+	}
+	if !hasCodes {
+		if bannedOwner == nil {
+			t.Error("device_link_codes is missing after owner cleanup was implemented")
+		}
+		return
+	}
+	var expired, live bool
+	if err := w.pool.QueryRow(ctx, `SELECT
+		EXISTS (SELECT 1 FROM device_link_codes WHERE code = $1 AND device_fingerprint = $2),
+		EXISTS (SELECT 1 FROM device_link_codes WHERE code = $3 AND device_fingerprint = $4)`,
+		w.tag+"-expired", banned, w.tag+"-live", peer).Scan(&expired, &live); err != nil {
+		t.Fatal(err)
+	}
+	if expired || !live {
+		t.Errorf("purge code state: expired exists=%t, live exists=%t; want false, true", expired, live)
+	}
+}
+
 func (w *world) purge() Counts {
 	w.t.Helper()
 	c, err := w.purger().Purge(context.Background())
