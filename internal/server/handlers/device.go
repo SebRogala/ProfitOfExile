@@ -263,6 +263,8 @@ func deviceLinkDuplicates(mapping []device.LinkRenumbered) []deviceLinkDuplicate
 
 func deviceLinkError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, device.ErrLinkJoinerBanned):
+		jsonError(w, http.StatusForbidden, "device is banned")
 	case errors.Is(err, device.ErrLinkOwnCode):
 		writeDeviceLinkJSON(w, http.StatusBadRequest, map[string]string{
 			"code": "own_code", "error": "Enter this code on your other device.",

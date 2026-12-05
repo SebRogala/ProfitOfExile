@@ -18,7 +18,8 @@ var (
 	ErrLinkCodeInvalid   = errors.New("device link code is unavailable")
 	ErrLinkOwnCode       = errors.New("cannot use a code on its issuing device")
 	ErrLinkAlreadyLinked = errors.New("joining device belongs to another group")
-	linkCodeEncoding     = base32.NewEncoding("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+	ErrLinkJoinerBanned  = errors.New("joining device is banned")
+	linkCodeEncoding     = base32.NewEncoding("0123456789ABCDEFGHJKMNPQRSTVWXYZ").WithPadding(base32.NoPadding)
 )
 
 type LinkCode struct {
@@ -92,7 +93,7 @@ func (r *Repository) ConsumeLinkCode(ctx context.Context, code string) (string, 
 	return issuer, err
 }
 
-// CheckLink locks the devices through ResolveOwner and checks issuer eligibility.
+// CheckLink locks the devices through ResolveOwner and checks link eligibility.
 // Its result says whether the devices already share an owner.
 func CheckLink(ctx context.Context, tx pgx.Tx, issuer, joiner string, cutoff time.Time) (bool, error) {
 	if issuer == joiner {
@@ -103,17 +104,21 @@ func CheckLink(ctx context.Context, tx pgx.Tx, issuer, joiner string, cutoff tim
 		return false, ownerErr
 	}
 
-	var sameOwner, otherOwner bool
+	var sameOwner, otherOwner, joinerBanned bool
 	err := tx.QueryRow(ctx, `SELECT COALESCE(i.owner_id = j.owner_id, false),
-		j.owner_id IS NOT NULL AND i.owner_id IS DISTINCT FROM j.owner_id
+		j.owner_id IS NOT NULL AND i.owner_id IS DISTINCT FROM j.owner_id,
+		COALESCE(j.banned, false)
 		FROM devices i LEFT JOIN devices j ON j.fingerprint = $2
 		WHERE i.fingerprint = $1 AND NOT i.banned AND i.last_seen >= $3`,
-		issuer, joiner, cutoff).Scan(&sameOwner, &otherOwner)
+		issuer, joiner, cutoff).Scan(&sameOwner, &otherOwner, &joinerBanned)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrLinkCodeInvalid
 	}
 	if err != nil {
 		return false, err
+	}
+	if joinerBanned {
+		return false, ErrLinkJoinerBanned
 	}
 	if otherOwner {
 		return false, ErrLinkAlreadyLinked
