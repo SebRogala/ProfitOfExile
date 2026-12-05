@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -29,6 +30,66 @@ func sampleLabRun(rooms ...LabRunRoom) LabRun {
 	return LabRun{
 		Difficulty: "Uber", Strategy: "speed", StartedAt: time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC),
 		ElapsedSeconds: 300, RoomCount: 8, Rooms: rooms,
+	}
+}
+
+func TestKeepHappyLabRunListIncludesOwnerPeers(t *testing.T) {
+	ctx := context.Background()
+	pool := labIntegrationPool(t)
+	repo := NewLabRunRepository(pool)
+	a, b, c := labRunDevice(t, pool), labRunDevice(t, pool), labRunDevice(t, pool)
+
+	var ownerID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO owners DEFAULT VALUES RETURNING id`).Scan(&ownerID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM owners WHERE id = $1`, ownerID); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO devices (fingerprint, owner_id) VALUES ($1, $4), ($2, $4), ($3, NULL)`, a, b, c, ownerID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM devices WHERE fingerprint IN ($1, $2, $3)`, a, b, c); err != nil {
+			t.Error(err)
+		}
+	})
+
+	start := time.Now().Add(-time.Hour)
+	runIDs := make([]int64, 0, 3)
+	for i, dev := range []string{a, b, c} {
+		run := sampleLabRun()
+		run.StartedAt = start.Add(time.Duration(i) * time.Minute)
+		id, err := repo.Store(ctx, dev, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runIDs = append(runIDs, id)
+	}
+
+	for _, tt := range []struct {
+		name string
+		dev  string
+		want []int64
+	}{
+		{"linked", b, []int64{runIDs[1], runIDs[0]}},
+		{"standalone", c, []int64{runIDs[2]}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			runs, stats, err := repo.List(ctx, tt.dev, "", 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make([]int64, 0, len(runs))
+			for _, run := range runs {
+				got = append(got, run.ID)
+			}
+			if !slices.Equal(got, tt.want) || stats.TotalRuns != len(tt.want) {
+				t.Errorf("run IDs = %v, total_runs = %d, want %v newest first and total_runs = %d", got, stats.TotalRuns, tt.want, len(tt.want))
+			}
+		})
 	}
 }
 

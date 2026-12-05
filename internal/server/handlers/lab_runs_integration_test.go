@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +161,56 @@ func TestListLabRuns_NoRunsReturnsEmptyArrayNotNull(t *testing.T) {
 	w := h.do(t, context.Background(), h.list, http.MethodGet, "/api/lab/runs", dev, nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"runs":[]`) {
 		t.Fatalf("got %d %s, want runs:[]", w.Code, w.Body.String())
+	}
+}
+
+func TestKeepHappyLabRunHTTPListsOwnerPeers(t *testing.T) {
+	ctx := context.Background()
+	pool := labRunsPool(t)
+	h := newLabRunsHTTP(pool)
+	a, b, c := labRunsDevice(t, pool), labRunsDevice(t, pool), labRunsDevice(t, pool)
+
+	var ownerID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO owners DEFAULT VALUES RETURNING id`).Scan(&ownerID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM owners WHERE id = $1`, ownerID); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO devices (fingerprint, owner_id) VALUES ($1, $4), ($2, $4), ($3, NULL)`, a, b, c, ownerID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM devices WHERE fingerprint IN ($1, $2, $3)`, a, b, c); err != nil {
+			t.Error(err)
+		}
+	})
+
+	start := time.Now().Add(-time.Hour)
+	h.mustStore(t, a, labRunBody("Uber", 100, start))
+	h.mustStore(t, b, labRunBody("Uber", 200, start.Add(time.Minute)))
+	h.mustStore(t, c, labRunBody("Uber", 300, start.Add(2*time.Minute)))
+
+	for _, tt := range []struct {
+		name string
+		dev  string
+		want []int
+	}{
+		{"linked", b, []int{200, 100}},
+		{"standalone", c, []int{300}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			list := h.mustList(t, tt.dev, "")
+			got := make([]int, 0, len(list.Runs))
+			for _, run := range list.Runs {
+				got = append(got, run.ElapsedSeconds)
+			}
+			if !slices.Equal(got, tt.want) || list.Stats.TotalRuns != len(tt.want) {
+				t.Errorf("run durations = %v, total_runs = %d, want %v newest first and total_runs = %d", got, list.Stats.TotalRuns, tt.want, len(tt.want))
+			}
+		})
 	}
 }
 
