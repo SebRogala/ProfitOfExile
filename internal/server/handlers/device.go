@@ -11,14 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"profitofexile/internal/bossloot"
 	"profitofexile/internal/device"
 	"profitofexile/internal/ratelimit"
-	"profitofexile/internal/retention"
 	"profitofexile/internal/server/middleware"
 )
 
@@ -205,8 +199,11 @@ type deviceLinkResult struct {
 	Duplicates []deviceLinkDuplicate `json:"duplicates"`
 }
 
-func DeviceLink(pool *pgxpool.Pool, limits *DeviceLinkLimits) http.HandlerFunc {
-	purger := retention.NewPurger(pool)
+type deviceLinkRedeemer interface {
+	Redeem(ctx context.Context, code, joiner string, apply bool, cutoff time.Time) (device.LinkResult, error)
+}
+
+func DeviceLink(redeemer deviceLinkRedeemer, cutoff func() time.Time, limits *DeviceLinkLimits) http.HandlerFunc {
 	return deviceLinkEndpoint(func(w http.ResponseWriter, r *http.Request, joiner string) {
 		if !allowDeviceWrite(w, limits.perDevice, joiner) || !allowDeviceWrite(w, limits.global, "link") {
 			return
@@ -226,78 +223,25 @@ func DeviceLink(pool *pgxpool.Pool, limits *DeviceLinkLimits) http.HandlerFunc {
 			return
 		}
 
-		apply := *body.Apply
-		for attempt := range 2 {
-			result, err := redeemDeviceLink(r.Context(), pool, code, joiner, apply, purger.Cutoff())
-			if err == nil {
-				writeDeviceLinkJSON(w, http.StatusOK, result)
-				return
-			}
-			var pgErr *pgconn.PgError
-			deadlock := errors.As(err, &pgErr) && pgErr.Code == "40P01"
-			if attempt == 0 && (errors.Is(err, device.ErrOwnerChanged) || (apply && deadlock)) {
-				continue
-			}
+		result, err := redeemer.Redeem(r.Context(), code, joiner, *body.Apply, cutoff())
+		if err != nil {
 			deviceLinkError(w, err)
 			return
 		}
+		writeDeviceLinkJSON(w, http.StatusOK, deviceLinkResult{
+			Linked:  result.Linked,
+			Devices: result.Devices,
+			Runs: deviceLinkCounts{
+				BossLoot:   result.BossLoot,
+				Lab:        result.Lab,
+				Renumbered: len(result.Renumbered),
+			},
+			Duplicates: deviceLinkDuplicates(result.Renumbered),
+		})
 	})
 }
 
-func redeemDeviceLink(ctx context.Context, pool *pgxpool.Pool, code, joiner string, apply bool, cutoff time.Time) (deviceLinkResult, error) {
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil {
-		return deviceLinkResult{}, err
-	}
-	defer tx.Rollback(ctx)
-
-	result, err := linkDevices(ctx, tx, code, joiner, cutoff)
-	if err != nil {
-		return deviceLinkResult{}, err
-	}
-	if apply {
-		result.Linked = true
-		return result, tx.Commit(ctx)
-	}
-	return result, tx.Rollback(ctx)
-}
-
-func linkDevices(ctx context.Context, tx pgx.Tx, code, joiner string, cutoff time.Time) (deviceLinkResult, error) {
-	repo := device.NewRepository(tx)
-	issuer, err := repo.ConsumeLinkCode(ctx, code)
-	if err != nil {
-		return deviceLinkResult{}, err
-	}
-	linked, err := device.CheckLink(ctx, tx, issuer, joiner, cutoff)
-	if err != nil {
-		return deviceLinkResult{}, err
-	}
-
-	result := deviceLinkResult{Linked: linked, Duplicates: []deviceLinkDuplicate{}}
-	if !linked {
-		ownerID, err := device.LinkOwner(ctx, tx, []string{issuer, joiner})
-		if err != nil {
-			return deviceLinkResult{}, err
-		}
-		mapping, err := bossloot.RenumberGroup(ctx, tx, ownerID)
-		if err != nil {
-			return deviceLinkResult{}, err
-		}
-		result.Runs.Renumbered = len(mapping)
-		result.Duplicates = deviceLinkDuplicates(mapping)
-	}
-	result.Devices, err = repo.GroupDevices(ctx, joiner)
-	if err != nil {
-		return deviceLinkResult{}, err
-	}
-	err = tx.QueryRow(ctx, `WITH members AS (`+device.GroupDevicesSQL("$1")+`)
-		SELECT (SELECT count(*) FROM boss_loot_runs WHERE device_id IN (SELECT * FROM members)),
-		       (SELECT count(*) FROM lab_runs WHERE device_id IN (SELECT * FROM members))`, joiner).
-		Scan(&result.Runs.BossLoot, &result.Runs.Lab)
-	return result, err
-}
-
-func deviceLinkDuplicates(mapping []bossloot.Renumbering) []deviceLinkDuplicate {
+func deviceLinkDuplicates(mapping []device.LinkRenumbered) []deviceLinkDuplicate {
 	type profileKey struct{ boss, key string }
 	positions := make(map[profileKey]int)
 	duplicates := []deviceLinkDuplicate{}
@@ -334,9 +278,8 @@ func deviceLinkError(w http.ResponseWriter, err error) {
 	case errors.Is(err, device.ErrOwnerChanged):
 		jsonError(w, http.StatusConflict, "Device ownership changed. Try linking again.")
 	default:
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) {
-			slog.Error("device link database operation failed", "sqlstate", pgErr.Code)
+		if state := device.SQLState(err); state != "" {
+			slog.Error("device link database operation failed", "sqlstate", state)
 		} else {
 			slog.Error("device link operation failed")
 		}

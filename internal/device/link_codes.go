@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var (
@@ -134,4 +135,98 @@ func (r *Repository) GroupDevices(ctx context.Context, fingerprint string) ([]Gr
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[GroupDevice])
+}
+
+type LinkRenumbered struct {
+	Boss       string
+	ProfileKey string
+	NewNumber  int64
+	Duplicate  string
+}
+
+type RenumberFunc func(ctx context.Context, tx pgx.Tx, ownerID int64) ([]LinkRenumbered, error)
+
+type LinkResult struct {
+	Linked     bool
+	Devices    []GroupDevice
+	BossLoot   int
+	Lab        int
+	Renumbered []LinkRenumbered
+}
+
+type LinkRedeemer struct {
+	pool     *pgxpool.Pool
+	renumber RenumberFunc
+}
+
+func NewLinkRedeemer(pool *pgxpool.Pool, renumber RenumberFunc) *LinkRedeemer {
+	return &LinkRedeemer{pool: pool, renumber: renumber}
+}
+
+// SQLState exposes the database error code without exposing its details.
+func SQLState(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code
+	}
+	return ""
+}
+
+func (r *LinkRedeemer) Redeem(ctx context.Context, code, joiner string, apply bool, cutoff time.Time) (LinkResult, error) {
+	result, err := r.redeemOnce(ctx, code, joiner, apply, cutoff)
+	if errors.Is(err, ErrOwnerChanged) || (apply && SQLState(err) == "40P01") {
+		return r.redeemOnce(ctx, code, joiner, apply, cutoff)
+	}
+	return result, err
+}
+
+func (r *LinkRedeemer) redeemOnce(ctx context.Context, code, joiner string, apply bool, cutoff time.Time) (LinkResult, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return LinkResult{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	result, err := r.linkDevices(ctx, tx, code, joiner, cutoff)
+	if err != nil {
+		return LinkResult{}, err
+	}
+	if apply {
+		result.Linked = true
+		return result, tx.Commit(ctx)
+	}
+	return result, tx.Rollback(ctx)
+}
+
+func (r *LinkRedeemer) linkDevices(ctx context.Context, tx pgx.Tx, code, joiner string, cutoff time.Time) (LinkResult, error) {
+	repo := NewRepository(tx)
+	issuer, err := repo.ConsumeLinkCode(ctx, code)
+	if err != nil {
+		return LinkResult{}, err
+	}
+	linked, err := CheckLink(ctx, tx, issuer, joiner, cutoff)
+	if err != nil {
+		return LinkResult{}, err
+	}
+
+	result := LinkResult{Linked: linked}
+	if !linked {
+		ownerID, err := LinkOwner(ctx, tx, []string{issuer, joiner})
+		if err != nil {
+			return LinkResult{}, err
+		}
+		result.Renumbered, err = r.renumber(ctx, tx, ownerID)
+		if err != nil {
+			return LinkResult{}, err
+		}
+	}
+	result.Devices, err = repo.GroupDevices(ctx, joiner)
+	if err != nil {
+		return LinkResult{}, err
+	}
+	err = tx.QueryRow(ctx, `WITH members AS (`+GroupDevicesSQL("$1")+`)
+		SELECT (SELECT count(*) FROM boss_loot_runs WHERE device_id IN (SELECT * FROM members)),
+		       (SELECT count(*) FROM lab_runs WHERE device_id IN (SELECT * FROM members))`, joiner).
+		Scan(&result.BossLoot, &result.Lab)
+	return result, err
 }

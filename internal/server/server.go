@@ -11,8 +11,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"profitofexile/internal/bossloot"
 	"profitofexile/internal/device"
 	"profitofexile/internal/exchange"
 	"profitofexile/internal/harvest"
@@ -22,11 +24,29 @@ import (
 	"profitofexile/internal/mercenary"
 	"profitofexile/internal/mercure"
 	"profitofexile/internal/ratelimit"
+	"profitofexile/internal/retention"
 	"profitofexile/internal/server/handlers"
 	devmw "profitofexile/internal/server/middleware"
 	"profitofexile/internal/temple"
 	"profitofexile/internal/trade"
 )
+
+func renumberLinkedBossLoot(ctx context.Context, tx pgx.Tx, ownerID int64) ([]device.LinkRenumbered, error) {
+	mapping, err := bossloot.RenumberGroup(ctx, tx, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	runs := make([]device.LinkRenumbered, 0, len(mapping))
+	for _, run := range mapping {
+		runs = append(runs, device.LinkRenumbered{
+			Boss:       run.Boss,
+			ProfileKey: run.ProfileKey,
+			NewNumber:  run.NewNumber,
+			Duplicate:  run.Duplicate,
+		})
+	}
+	return runs, nil
+}
 
 // RouterConfig holds optional configuration for the server router.
 type RouterConfig struct {
@@ -257,7 +277,8 @@ func NewRouter(pinger handlers.Pinger, frontendFS fs.FS, cfg RouterConfig) http.
 				limits = handlers.NewDeviceLinkLimits()
 			}
 			r.Post("/api/device/link-code", handlers.DeviceLinkCode(cfg.DeviceRepo, limits))
-			r.Post("/api/device/link", handlers.DeviceLink(cfg.Pool, limits))
+			redeemer := device.NewLinkRedeemer(cfg.Pool, renumberLinkedBossLoot)
+			r.Post("/api/device/link", handlers.DeviceLink(redeemer, retention.NewPurger(cfg.Pool).Cutoff, limits))
 			r.Get("/api/device/group", handlers.DeviceGroup(cfg.DeviceRepo))
 		}
 	}
