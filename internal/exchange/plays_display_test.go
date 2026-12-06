@@ -500,9 +500,9 @@ func TestKeepCritical_LotRunCostBoundaries(t *testing.T) {
 		},
 		{
 			// Sell at 9:2. Entry for the two-item lot rounds once to
-			// ceil(2 × 10/4) = 5c.
+			// ceil(2 × 9/4) = 5c.
 			name: "entry rounds up once per lot not per item",
-			play: lotPlay(ModeDirect, 1, 0, 10, buy(ChaosID, 9, 4, 120), sell(ChaosID, 10, 2, 120)),
+			play: lotPlay(ModeDirect, 1, 0, 10, buy(ChaosID, 8, 4, 120), sell(ChaosID, 10, 2, 120)),
 			run:  5,
 		},
 		{

@@ -1837,7 +1837,7 @@ func legSell(quote, item, n int64) [4]int64 { return [4]int64{1, quote, item, n}
 
 // wantLotRunCost asserts the single run cost the budget filter and the display
 // both read: the stored raw value, the row's RunInvestment and the scale's
-// investment, with the scale counting exactly one lot of lotItems.
+// investment, with Scale counting the expected flips across whole posting lots.
 func wantLotRunCost(t *testing.T, play Play, flips, runCost float64) {
 	t.Helper()
 	if raw := rawRunInvestment(play); raw != runCost {
