@@ -79,12 +79,12 @@
         },
         "expectedPrinted": true,
         "scale": {
-          "flips": 5,
-          "gain": 977.765760869566,
-          "investment": 5005,
+          "flips": 1,
+          "gain": 195.5531521739132,
+          "investment": 1001,
           "hours": 1
         },
-        "runInvestment": 5005,
+        "runInvestment": 1001,
         "sortKeys": {
           "expected": 195.5531521739132,
           "roi": 197.8000000000001,
@@ -251,12 +251,12 @@
         },
         "expectedPrinted": true,
         "scale": {
-          "flips": 12,
-          "gain": 466.1741735123225,
-          "investment": 2892,
+          "flips": 3,
+          "gain": 116.54354337808063,
+          "investment": 723,
           "hours": 1
         },
-        "runInvestment": 2892,
+        "runInvestment": 723,
         "sortKeys": {
           "expected": 38.84784779269354,
           "roi": 17.91666666666671,
@@ -356,12 +356,12 @@
         },
         "expectedPrinted": true,
         "scale": {
-          "flips": 625,
-          "gain": 18331.521739130432,
-          "investment": 63125,
+          "flips": 26,
+          "gain": 762.5913043478259,
+          "investment": 2626,
           "hours": 1
         },
-        "runInvestment": 63125,
+        "runInvestment": 2626,
         "sortKeys": {
           "expected": 29.33043478260869,
           "roi": 28.907200000000014,
@@ -442,12 +442,12 @@
         },
         "expectedPrinted": true,
         "scale": {
-          "flips": 10,
-          "gain": 273.80826086956506,
-          "investment": 1010,
+          "flips": 4,
+          "gain": 109.52330434782601,
+          "investment": 404,
           "hours": 1
         },
-        "runInvestment": 1010,
+        "runInvestment": 404,
         "sortKeys": {
           "expected": 27.380826086956503,
           "roi": 27.69999999999998,
@@ -528,12 +528,12 @@
         },
         "expectedPrinted": true,
         "scale": {
-          "flips": 10,
-          "gain": 273.80826086956506,
-          "investment": 1010,
+          "flips": 4,
+          "gain": 109.52330434782601,
+          "investment": 404,
           "hours": 1
         },
-        "runInvestment": 1010,
+        "runInvestment": 404,
         "sortKeys": {
           "expected": 27.380826086956503,
           "roi": 27.69999999999998,
@@ -614,12 +614,12 @@
         },
         "expectedPrinted": true,
         "scale": {
-          "flips": 10,
-          "gain": 273.80826086956506,
-          "investment": 1010,
+          "flips": 4,
+          "gain": 109.52330434782601,
+          "investment": 404,
           "hours": 1
         },
-        "runInvestment": 1010,
+        "runInvestment": 404,
         "sortKeys": {
           "expected": 27.380826086956503,
           "roi": 27.69999999999998,
@@ -700,12 +700,12 @@
         },
         "expectedPrinted": true,
         "scale": {
-          "flips": 625,
-          "gain": 13856.52173913043,
-          "investment": 67600,
+          "flips": 26,
+          "gain": 576.4313043478259,
+          "investment": 3000,
           "hours": 1
         },
-        "runInvestment": 67600,
+        "runInvestment": 3000,
         "sortKeys": {
           "expected": 554.2608695652171,
           "roi": 559.9999999999999,
@@ -805,16 +805,16 @@
         },
         "expectedPrinted": true,
         "scale": {
-          "flips": 400000,
-          "gain": 8088330.434782601,
-          "investment": 43264000,
-          "hours": 400
+          "flips": 67,
+          "gain": 1354.7953478260856,
+          "investment": 7400,
+          "hours": 1
         },
-        "runInvestment": 43264000,
+        "runInvestment": 7400,
         "sortKeys": {
           "expected": 505.5206521739126,
           "roi": 497.4124999999996,
-          "fastestHours": 400
+          "fastestHours": 1
         }
       }
     },
@@ -910,12 +910,12 @@
         },
         "expectedPrinted": true,
         "scale": {
-          "flips": 100,
-          "gain": 691.3043478260871,
-          "investment": 1100,
+          "flips": 22,
+          "gain": 152.08695652173915,
+          "investment": 242,
           "hours": 1
         },
-        "runInvestment": 1100,
+        "runInvestment": 242,
         "sortKeys": {
           "expected": 6.913043478260871,
           "roi": 6.910000000000005,
@@ -996,12 +996,12 @@
         },
         "expectedPrinted": true,
         "scale": {
-          "flips": 100,
-          "gain": 691.3043478260869,
-          "investment": 1200,
+          "flips": 22,
+          "gain": 152.08695652173913,
+          "investment": 400,
           "hours": 1
         },
-        "runInvestment": 1200,
+        "runInvestment": 400,
         "sortKeys": {
           "expected": 138.26086956521738,
           "roi": 140,
@@ -1082,7 +1082,7 @@
         },
         "expectedPrinted": true,
         "scale": null,
-        "runInvestment": 40199.99999999999,
+        "runInvestment": 399.99999999999994,
         "sortKeys": {
           "expected": -1.9782608695652075,
           "roi": -1.9999999999999907,
@@ -1163,7 +1163,7 @@
         },
         "expectedPrinted": true,
         "scale": null,
-        "runInvestment": 55,
+        "runInvestment": 11,
         "sortKeys": {
           "expected": -0.21739130434782505,
           "roi": -0.19999999999999885,
@@ -1263,7 +1263,7 @@
         },
         "expectedPrinted": true,
         "scale": null,
-        "runInvestment": 1100000,
+        "runInvestment": 2200,
         "sortKeys": {
           "expected": -4.347826086956525,
           "roi": -5.079999999999992,
@@ -1425,12 +1425,12 @@
         },
         "expectedPrinted": true,
         "scale": {
-          "flips": 10,
-          "gain": 538.6687500000004,
-          "investment": 2010,
+          "flips": 2,
+          "gain": 107.73375000000007,
+          "investment": 402,
           "hours": 1
         },
-        "runInvestment": 2010,
+        "runInvestment": 402,
         "sortKeys": {
           "expected": 53.866875000000036,
           "roi": 57.700000000000024,
@@ -1511,16 +1511,16 @@
         },
         "expectedPrinted": true,
         "scale": {
-          "flips": 138,
-          "gain": 12632.988086958954,
-          "investment": 67190,
-          "hours": 138
+          "flips": 2,
+          "gain": 183.08678386897034,
+          "investment": 974,
+          "hours": 2
         },
-        "runInvestment": 67190,
+        "runInvestment": 974,
         "sortKeys": {
           "expected": 91.54339193448517,
           "roi": 659.0398550724639,
-          "fastestHours": 138
+          "fastestHours": 2
         }
       }
     },
@@ -1597,12 +1597,12 @@
         },
         "expectedPrinted": true,
         "scale": {
-          "flips": 31,
-          "gain": 547.3115942028996,
-          "investment": 1953,
+          "flips": 6,
+          "gain": 105.93127629733542,
+          "investment": 378,
           "hours": 1
         },
-        "runInvestment": 1953,
+        "runInvestment": 378,
         "sortKeys": {
           "expected": 17.655212716222568,
           "roi": 192.80645161290323,

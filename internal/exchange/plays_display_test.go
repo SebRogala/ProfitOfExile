@@ -137,174 +137,70 @@ func nullScale() *PlayScale {
 	return &PlayScale{Flips: nullNumber, Gain: nullNumber, Investment: nullNumber, Hours: nullNumber}
 }
 
-// lotParityRunCost is one parity play's current Go run cost and scale under
-// the POE-489 lot rule, worked from the play's own feed pairs and ticks: a unit
-// price is q*(n+1)/(i*n) to buy and q*(n-1)/(i*n) to sell, with n = 1/tick; the
-// lot N is the fewest items whose sell (and, on a hop, converted) proceeds are
-// whole; the lot costs ceil(N * buy unit) entry-quote units, valued at the
-// entry's rate (1 for chaos, the fixture's 200 for divine). A positive
-// expectation needs flips = ceil(100/E), lots = max(1, ceil(flips/N)), and the
-// scale counts lots*N items with hours = ceil(lots*N/depth). The fixture's
-// recent and day: rows share one feed, so each change is listed for both.
+// lotParityRunCost records the Go run cost and Scale where the server uses
+// the posting adjustments documented in lot.go instead of the historical display.
 type lotParityRunCost struct {
 	key   string
 	run   float64 // math.Inf(1): no executable lot
 	scale *PlayScale
 }
 
-// lotParityRunCosts lists every parity play whose display the lot rule
-// changes. The Apocalypse and Spreadless 170 plays are one-item lots at a whole
-// entry cost (223*224/223 = 224, 170*171/170 = 171), so they keep Investment x
-// flips; the expected-roi-tiny and expected-roi-1e-18 rows land on the same
-// numbers (625 divides 1e20 flips) and are left out with them.
+// Recent and day rows share the same feed. Each lot clears whole proceeds at
+// each sale and pays its entry quote once, rounded up.
 var lotParityRunCosts = []lotParityRunCost{
-	// buy 1000*1001/(1*1000) = 1001
-	// sell 1200*999/(1*1000) = 5994/5
-	// proceeds per item 5994/5 -> N=5
-	// lot cost ceil(5*1001)=5005 chaos = 5005c
-	// expectedRoi 195.5531521739132: ceil(100/E)=1 flips, lots=max(1,ceil(1/5))=1, scale flips=5, hours=ceil(flips/depth 1000).
-	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyCleanFlip", 5005, &PlayScale{Flips: 5, Gain: 195.5531521739132 * 5, Investment: 5005, Hours: 1}},
-	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyCleanFlip", 5005, &PlayScale{Flips: 5, Gain: 195.5531521739132 * 5, Investment: 5005, Hours: 1}},
-	// buy 240*241/(1*240) = 241
-	// sell 260*239/(1*240) = 3107/12
-	// proceeds per item 3107/12 -> N=12
-	// lot cost ceil(12*241)=2892 chaos = 2892c
-	// expectedRoi 38.84784779269354: ceil(100/E)=3 flips, lots=max(1,ceil(3/12))=1, scale flips=12, hours=ceil(flips/depth 1000).
-	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaidd", 2892, &PlayScale{Flips: 12, Gain: 38.84784779269354 * 12, Investment: 2892, Hours: 1}},
-	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaidd", 2892, &PlayScale{Flips: 12, Gain: 38.84784779269354 * 12, Investment: 2892, Hours: 1}},
-	// buy 100*101/(1*100) = 101
-	// sell 130*99/(1*100) = 1287/10
-	// proceeds per item 1287/10 -> N=10
-	// lot cost ceil(10*101)=1010 chaos = 1010c
-	// expectedRoi 27.380826086956503: ceil(100/E)=4 flips, lots=max(1,ceil(4/10))=1, scale flips=10, hours=ceil(flips/depth 1000).
-	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Tattoos/JourneyTattooTwoSided", 1010, &PlayScale{Flips: 10, Gain: 27.380826086956503 * 10, Investment: 1010, Hours: 1}},
-	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Tattoos/JourneyTattooTwoSided", 1010, &PlayScale{Flips: 10, Gain: 27.380826086956503 * 10, Investment: 1010, Hours: 1}},
-	// buy 13*26/(25*25) = 338/625
-	// sell 17*24/(25*25) = 408/625
-	// proceeds per item 408/625 -> N=625
-	// lot cost ceil(625*338/625)=338 div x 200 = 67600c
-	// expectedRoi 22.170434782608687: ceil(100/E)=5 flips, lots=max(1,ceil(5/625))=1, scale flips=625, hours=ceil(flips/depth 1000).
-	{"direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Tattoos/JourneyTattoo", 67600, &PlayScale{Flips: 625, Gain: 22.170434782608687 * 625, Investment: 67600, Hours: 1}},
-	{"day:direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Tattoos/JourneyTattoo", 67600, &PlayScale{Flips: 625, Gain: 22.170434782608687 * 625, Investment: 67600, Hours: 1}},
-	// buy 13*26/(25*25) = 338/625
-	// sell 130*99/(1*100) = 1287/10
-	// convert 1*199/(200*200) = 199/40000
-	// proceeds per item 1287/10, through conversion 256113/400000 -> N=400000
-	// lot cost ceil(400000*338/625) = 640*338 = 216320 div x 200 = 43264000c
-	// expectedRoi 20.220826086956503: ceil(100/E)=5 flips, lots=max(1,ceil(5/400000))=1, scale flips=400000, hours=ceil(400000/depth 1000)=400.
-	{"1-hop:Metadata/Items/Tattoos/JourneyTattoo|Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Currency/CurrencyRerollRare", 43264000, &PlayScale{Flips: 400000, Gain: 20.220826086956503 * 400000, Investment: 43264000, Hours: 400}},
-	{"day:1-hop:Metadata/Items/Tattoos/JourneyTattoo|Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Currency/CurrencyRerollRare", 43264000, &PlayScale{Flips: 400000, Gain: 20.220826086956503 * 400000, Investment: 43264000, Hours: 400}},
-	// buy 10*11/(1*10) = 11
-	// sell 1*9/(10*10) = 9/100
-	// convert 200*199/(1*200) = 199
-	// proceeds per item 9/100, through conversion 1791/100 -> N=100
-	// lot cost ceil(100*11)=1100 chaos = 1100c
-	// expectedRoi 6.913043478260871: ceil(100/E)=15 flips, lots=max(1,ceil(15/100))=1, scale flips=100, hours=ceil(flips/depth 8000).
-	{"1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues", 1100, &PlayScale{Flips: 100, Gain: 6.913043478260871 * 100, Investment: 1100, Hours: 1}},
-	{"day:1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues", 1100, &PlayScale{Flips: 100, Gain: 6.913043478260871 * 100, Investment: 1100, Hours: 1}},
-	// buy 1*11/(20*10) = 11/200
-	// sell 1*9/(10*10) = 9/100
-	// proceeds per item 9/100 -> N=100
-	// lot cost ceil(100*11/200)=6 div x 200 = 1200c
-	// expectedRoi 6.913043478260869: ceil(100/E)=15 flips, lots=max(1,ceil(15/100))=1, scale flips=100, hours=ceil(flips/depth 8000).
-	{"direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Threads/BreachThread", 1200, &PlayScale{Flips: 100, Gain: 6.913043478260869 * 100, Investment: 1200, Hours: 1}},
-	{"day:direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Threads/BreachThread", 1200, &PlayScale{Flips: 100, Gain: 6.913043478260869 * 100, Investment: 1200, Hours: 1}},
-	// buy 1*201/(200*200) = 201/40000
-	// sell 1*199/(200*200) = 199/40000
-	// proceeds per item 199/40000 -> N=40000
-	// lot cost ceil(40000*201/40000) = 201 div x 200 = 40200c
-	// expectedRoi -0.009891304347826037 is not positive finite: one lot, no scale.
-	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues", 40200, nil},
-	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues", 40200, nil},
-	// buy 10*11/(1*10) = 11
-	// sell 12*9/(1*10) = 54/5
-	// proceeds per item 54/5 -> N=5
-	// lot cost ceil(5*11)=55 chaos = 55c
-	// expectedRoi -0.21739130434782505 is not positive finite: one lot, no scale.
-	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Threads/BreachThread", 55, nil},
-	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Threads/BreachThread", 55, nil},
-	// buy 1*11/(20*10) = 11/200
-	// sell 12*9/(1*10) = 54/5
-	// convert 1*199/(200*200) = 199/40000
-	// proceeds per item 54/5, through conversion 5373/100000 -> N=100000
-	// lot cost ceil(100000*11/200) = 5500 div x 200 = 1100000c
-	// expectedRoi -0.21739130434782625 is not positive finite: one lot, no scale.
-	{"1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Currency/CurrencyRerollRare", 1100000, nil},
-	{"day:1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Currency/CurrencyRerollRare", 1100000, nil},
-	// buy 200*201/(1*200) = 201
-	// sell 260*199/(1*200) = 2587/10
-	// proceeds per item 2587/10 -> N=10
-	// lot cost ceil(10*201)=2010 chaos = 2010c
-	// expectedRoi 53.866875000000036: ceil(100/E)=2 flips, lots=max(1,ceil(2/10))=1, scale flips=10, hours=ceil(flips/depth 1000).
-	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyYoungRecipe", 2010, &PlayScale{Flips: 10, Gain: 53.866875000000036 * 10, Investment: 2010, Hours: 1}},
-	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyYoungRecipe", 2010, &PlayScale{Flips: 10, Gain: 53.866875000000036 * 10, Investment: 2010, Hours: 1}},
-	// buy 486*553/(1*552) = 44793/92
-	// sell 1148*551/(1*552) = 158137/138
-	// proceeds per item 158137/138 -> N=138
-	// lot cost ceil(138*44793/92)=67190 chaos = 67190c
-	// expectedRoi 91.54339193448517: ceil(100/E)=2 flips, lots=max(1,ceil(2/138))=1, scale flips=138, hours=ceil(flips/depth 1).
-	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/DivinationCards/DivinationCardApocalypseWindow", 67190, &PlayScale{Flips: 138, Gain: 91.54339193448517 * 138, Investment: 67190, Hours: 138}},
-	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/DivinationCards/DivinationCardApocalypseWindow", 67190, &PlayScale{Flips: 138, Gain: 91.54339193448517 * 138, Investment: 67190, Hours: 138}},
-	// buy 62*63/(1*62) = 63
-	// sell 260*61/(1*62) = 7930/31
-	// proceeds per item 7930/31 -> N=31
-	// lot cost ceil(31*63)=1953 chaos = 1953c
-	// expectedRoi 17.655212716222568: ceil(100/E)=6 flips, lots=max(1,ceil(6/31))=1, scale flips=31, hours=ceil(flips/depth 1000).
-	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaiddJunkNewest", 1953, &PlayScale{Flips: 31, Gain: 17.655212716222568 * 31, Investment: 1953, Hours: 1}},
-	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaiddJunkNewest", 1953, &PlayScale{Flips: 31, Gain: 17.655212716222568 * 31, Investment: 1953, Hours: 1}},
-	// buy 1*2/(35*1) = 2/35
-	// sell 1*0/(1*1) = 0
-	// no executable lot: run cost +Inf
-	// expectedRoi -0.05240372670807454 is not positive finite: one lot, no scale.
+	// Buy 1001c and sell 1199c. One item clears and covers the target.
+	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyCleanFlip", 1001, &PlayScale{Flips: 1, Gain: 195.5531521739132 * 1, Investment: 1001, Hours: 1}},
+	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyCleanFlip", 1001, &PlayScale{Flips: 1, Gain: 195.5531521739132 * 1, Investment: 1001, Hours: 1}},
+	// Buy 241c and sell 259c. Three one-item lots cover the target.
+	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaidd", 723, &PlayScale{Flips: 3, Gain: 38.84784779269354 * 3, Investment: 723, Hours: 1}},
+	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaidd", 723, &PlayScale{Flips: 3, Gain: 38.84784779269354 * 3, Investment: 723, Hours: 1}},
+	// Buy 101c and sell 129c. Four one-item lots cover the target.
+	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Tattoos/JourneyTattooTwoSided", 404, &PlayScale{Flips: 4, Gain: 27.380826086956503 * 4, Investment: 404, Hours: 1}},
+	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Tattoos/JourneyTattooTwoSided", 404, &PlayScale{Flips: 4, Gain: 27.380826086956503 * 4, Investment: 404, Hours: 1}},
+	// Buy at 13/24 divine and sell at 17/26. The 26-item lot costs ceil(26 × 13/24) × 200c.
+	{"direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Tattoos/JourneyTattoo", 3000, &PlayScale{Flips: 26, Gain: 22.170434782608687 * 26, Investment: 3000, Hours: 1}},
+	{"day:direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Tattoos/JourneyTattoo", 3000, &PlayScale{Flips: 26, Gain: 22.170434782608687 * 26, Investment: 3000, Hours: 1}},
+	// Buy at 13/24 divine, sell at 129c and convert to 43/67 divine. The 67-item lot costs 37 divine.
+	{"1-hop:Metadata/Items/Tattoos/JourneyTattoo|Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Currency/CurrencyRerollRare", 7400, &PlayScale{Flips: 67, Gain: 20.220826086956503 * 67, Investment: 7400, Hours: 1}},
+	{"day:1-hop:Metadata/Items/Tattoos/JourneyTattoo|Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Currency/CurrencyRerollRare", 7400, &PlayScale{Flips: 67, Gain: 20.220826086956503 * 67, Investment: 7400, Hours: 1}},
+	// Buy 11c and sell at 1/11 divine, converted to 199/11c. Two 11-item lots cover the target.
+	{"1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues", 242, &PlayScale{Flips: 22, Gain: 6.913043478260871 * 22, Investment: 242, Hours: 1}},
+	{"day:1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues", 242, &PlayScale{Flips: 22, Gain: 6.913043478260871 * 22, Investment: 242, Hours: 1}},
+	// Buy at 1/19 divine and sell at 1/11. Two 11-item lots cost one divine each.
+	{"direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Threads/BreachThread", 400, &PlayScale{Flips: 22, Gain: 6.913043478260869 * 22, Investment: 400, Hours: 1}},
+	{"day:direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Threads/BreachThread", 400, &PlayScale{Flips: 22, Gain: 6.913043478260869 * 22, Investment: 400, Hours: 1}},
+	// Buy at 1/199 divine and sell at 1/201. The lot costs two divine at the scored rate.
+	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues", 399.99999999999994, nil},
+	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues", 399.99999999999994, nil},
+	// Buy and sell whole at 11c. One item forms a lot.
+	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Threads/BreachThread", 11, nil},
+	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Threads/BreachThread", 11, nil},
+	// Buy at 1/19 divine, sell at 11c and convert to 11/201 divine. The 201-item lot costs 11 divine.
+	{"1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Currency/CurrencyRerollRare", 2200, nil},
+	{"day:1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Currency/CurrencyRerollRare", 2200, nil},
+	// Buy 201c and sell 259c. Two one-item lots cover the target.
+	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyYoungRecipe", 402, &PlayScale{Flips: 2, Gain: 53.866875000000036 * 2, Investment: 402, Hours: 1}},
+	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyYoungRecipe", 402, &PlayScale{Flips: 2, Gain: 53.866875000000036 * 2, Investment: 402, Hours: 1}},
+	// Buy 487c and sell 1147c. Two one-item lots take two hours at depth one.
+	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/DivinationCards/DivinationCardApocalypseWindow", 974, &PlayScale{Flips: 2, Gain: 91.54339193448517 * 2, Investment: 974, Hours: 2}},
+	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/DivinationCards/DivinationCardApocalypseWindow", 974, &PlayScale{Flips: 2, Gain: 91.54339193448517 * 2, Investment: 974, Hours: 2}},
+	// Buy 63c and sell 259c. Six one-item lots cover the target.
+	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaiddJunkNewest", 378, &PlayScale{Flips: 6, Gain: 17.655212716222568 * 6, Investment: 378, Hours: 1}},
+	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaiddJunkNewest", 378, &PlayScale{Flips: 6, Gain: 17.655212716222568 * 6, Investment: 378, Hours: 1}},
+	// A 1:1 sell adjusts to zero. A missing buy quantity also prevents a lot.
 	{"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyDivineVessel", math.Inf(1), nil},
 	{"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyDivineVessel", math.Inf(1), nil},
-	// buy pair 13:0 not positive
-	// sell 17*24/(25*25) = 408/625
-	// no executable lot: run cost +Inf
-	// positive expectedRoi 22.170434782608687 over no executable lot: every scale number is null.
 	{"synthetic:no-quantity-pair", math.Inf(1), nullScale()},
-	// buy 13*26/(25*25) = 338/625
-	// sell 17*24/(25*25) = 408/625
-	// proceeds per item 408/625 -> N=625
-	// lot cost ceil(625*338/625)=338 div x 200 = 67600c
-	// expectedRoi 0 is not positive finite: one lot, no scale.
-	{"synthetic:expected-roi-zero", 67600, nil},
-	// buy 13*26/(25*25) = 338/625
-	// sell 17*24/(25*25) = 408/625
-	// proceeds per item 408/625 -> N=625
-	// lot cost ceil(625*338/625)=338 div x 200 = 67600c
-	// expectedRoi -2.5 is not positive finite: one lot, no scale.
-	{"synthetic:expected-roi-negative", 67600, nil},
-	// buy 13*26/(25*25) = 338/625
-	// sell 17*24/(25*25) = 408/625
-	// proceeds per item 408/625 -> N=625
-	// lot cost ceil(625*338/625)=338 div x 200 = 67600c
-	// expectedRoi nan is not positive finite: one lot, no scale.
-	{"synthetic:expected-roi-nan", 67600, nil},
-	// buy 13*26/(25*25) = 338/625
-	// sell 17*24/(25*25) = 408/625
-	// proceeds per item 408/625 -> N=625
-	// lot cost ceil(625*338/625)=338 div x 200 = 67600c
-	// expectedRoi 22.170434782608687: ceil(100/E)=5 flips, lots=max(1,ceil(5/625))=1, scale flips=625, hours=ceil(flips/depth 0).
-	{"synthetic:depth-zero", 67600, &PlayScale{Flips: 625, Gain: 22.170434782608687 * 625, Investment: 67600, Hours: nullNumber}},
-	// buy 13*26/(25*25) = 338/625
-	// sell 17*24/(25*25) = 408/625
-	// proceeds per item 408/625 -> N=625
-	// lot cost ceil(625*338/625)=338 div x 200 = 67600c
-	// expectedRoi 22.170434782608687: ceil(100/E)=5 flips, lots=max(1,ceil(5/625))=1, scale flips=625, hours=ceil(flips/depth -1).
-	{"synthetic:depth-negative", 67600, &PlayScale{Flips: 625, Gain: 22.170434782608687 * 625, Investment: 67600, Hours: nullNumber}},
-	// buy 13*26/(25*25) = 338/625
-	// sell 17*24/(25*25) = 408/625
-	// proceeds per item 408/625 -> N=625
-	// lot cost ceil(625*338/625)=338 div x 200 = 67600c
-	// expectedRoi 22.170434782608687: ceil(100/E)=5 flips, lots=max(1,ceil(5/625))=1, scale flips=625, hours=ceil(flips/depth 5e-324).
-	{"synthetic:depth-tiny", 67600, &PlayScale{Flips: 625, Gain: 22.170434782608687 * 625, Investment: 67600, Hours: nullNumber}},
-	// buy 13*26/(25*25) = 338/625
-	// sell 17*24/(25*25) = 408/625
-	// proceeds per item 408/625 -> N=625
-	// lot cost ceil(625*338/625)=338 div x 200 = 67600c
-	// expectedRoi 0 is not positive finite: one lot, no scale.
-	{"synthetic:sim-entries-zero", 67600, nil},
+	// Journey Tattoo direct needs one 26-item lot. Expectation controls Scale
+	// and depth controls hours.
+	{"synthetic:expected-roi-zero", 3000, nil},
+	{"synthetic:expected-roi-negative", 3000, nil},
+	{"synthetic:expected-roi-nan", 3000, nil},
+	{"synthetic:depth-zero", 3000, &PlayScale{Flips: 26, Gain: 22.170434782608687 * 26, Investment: 3000, Hours: nullNumber}},
+	{"synthetic:depth-negative", 3000, &PlayScale{Flips: 26, Gain: 22.170434782608687 * 26, Investment: 3000, Hours: nullNumber}},
+	{"synthetic:depth-tiny", 3000, &PlayScale{Flips: 26, Gain: 22.170434782608687 * 26, Investment: 3000, Hours: nullNumber}},
+	{"synthetic:sim-entries-zero", 3000, nil},
+	{"synthetic:expected-roi-1e-18", 3000 * math.Ceil(1e20/26), &PlayScale{Flips: 1e20, Gain: 100, Investment: DisplayNumber(3000 * math.Ceil(1e20/26)), Hours: 1e17}},
 }
 
 // currentParityDisplay is the Go display the parity play keyed key must have
@@ -331,8 +227,8 @@ func currentParityDisplay(key string, historical PlayDisplay) PlayDisplay {
 }
 
 // displayPlay is a positive, posting-sized play: 4 per posting, 10c in, 3c best
-// case, 2c expected, depth 5/h. Its chaos legs (40:4 and 52:4, tick 0) are
-// whole for one item, so its run cost is Investment x flips.
+// case, 2c expected, depth 5/h. Its adjusted prices are 41:4 and 51:4,
+// so the lot is four items at 41c.
 func displayPlay() Play {
 	return Play{
 		Key:         "direct:test",
@@ -368,8 +264,8 @@ func TestPlayDisplay_NoScaleForNonPositiveExpectedRoi(t *testing.T) {
 	if d.Scale != nil {
 		t.Fatalf("scale = %s, want null", jsonOf(d.Scale))
 	}
-	if float64(d.RunInvestment) != 10 {
-		t.Fatalf("runInvestment = %v, want the per-exchange investment 10", d.RunInvestment)
+	if float64(d.RunInvestment) != 41 {
+		t.Fatalf("runInvestment = %v, want one lot at 41 chaos", d.RunInvestment)
 	}
 }
 
@@ -389,8 +285,8 @@ func TestPlayDisplay_NilHoursForNonPositiveDepth(t *testing.T) {
 	p := displayPlay()
 	p.Depth = 0
 	d := Decorate(p).Display
-	if d.Scale == nil || !math.IsNaN(float64(d.Scale.Hours)) || d.Scale.Flips != 50 {
-		t.Fatalf("scale = %s, want flips 50 with null hours", jsonOf(d.Scale))
+	if d.Scale == nil || !math.IsNaN(float64(d.Scale.Hours)) || d.Scale.Flips != 52 {
+		t.Fatalf("scale = %s, want flips 52 with null hours", jsonOf(d.Scale))
 	}
 }
 
@@ -433,8 +329,8 @@ func TestPlayDisplay_InfiniteHoursFromATinyDepthAreNull(t *testing.T) {
 	p := displayPlay()
 	p.Depth = math.SmallestNonzeroFloat64
 	d := Decorate(p).Display
-	if d.Scale == nil || d.Scale.Flips != 50 || !math.IsNaN(float64(d.Scale.Hours)) || !math.IsNaN(float64(d.SortKeys.FastestHours)) {
-		t.Fatalf("scale = %s, sortKeys = %s; want flips 50, null hours and a missing fastest key", jsonOf(d.Scale), jsonOf(d.SortKeys))
+	if d.Scale == nil || d.Scale.Flips != 52 || !math.IsNaN(float64(d.Scale.Hours)) || !math.IsNaN(float64(d.SortKeys.FastestHours)) {
+		t.Fatalf("scale = %s, sortKeys = %s; want flips 52, null hours and a missing fastest key", jsonOf(d.Scale), jsonOf(d.SortKeys))
 	}
 }
 
@@ -591,30 +487,27 @@ func TestKeepCritical_LotRunCostBoundaries(t *testing.T) {
 		scale *PlayScale
 	}{
 		{
-			// 5/2 and 7/2 per item with no undercut: sell is whole at 2 items,
-			// entry ceil(2 * 5/2) = 5 chaos.
-			name: "tick zero prices at the feed pair",
+			// Both postings adjust to 6:2. One item clears at 3c.
+			name: "tick zero still adjusts each posting",
 			play: lotPlay(ModeDirect, 1, 0, 10, buy(ChaosID, 5, 2, 0), sell(ChaosID, 7, 2, 0)),
+			run:  3,
+		},
+		{
+			// Sell at 1113c for one item. The 10:4 entry rounds up to 3c.
+			name: "fractional entry of a one-item lot rounds up",
+			play: lotPlay(ModeDirect, 1, -1, 10, buy(ChaosID, 9, 4, 1114), sell(ChaosID, 1114, 1, 1114)),
+			run:  3,
+		},
+		{
+			// Sell at 9:2. Entry for the two-item lot rounds once to
+			// ceil(2 × 10/4) = 5c.
+			name: "entry rounds up once per lot not per item",
+			play: lotPlay(ModeDirect, 1, 0, 10, buy(ChaosID, 9, 4, 120), sell(ChaosID, 10, 2, 120)),
 			run:  5,
 		},
 		{
-			// Sell 1114*1113/1114 = 1113 is whole for one card; the entry
-			// 157*1115/1114 = 157.13 rounds up to ceil(157.13) = 158 chaos.
-			name: "fractional entry of a one-item lot rounds up",
-			play: lotPlay(ModeDirect, 1, -1, 10, buy(ChaosID, 157, 1, 1114), sell(ChaosID, 1114, 1, 1114)),
-			run:  158,
-		},
-		{
-			// Sell 130*119/120 = 1547/12 → 12 items; entry ceil(12*96*121/120) =
-			// ceil(1161.6) = 1162, not 12 x ceil(96.8) = 1164.
-			name: "entry rounds up once per lot not per item",
-			play: lotPlay(ModeDirect, 1, 0, 10, buy(ChaosID, 96, 1, 120), sell(ChaosID, 130, 1, 120)),
-			run:  1162,
-		},
-		{
-			// Sell 8*7/(3*8) = 7/3 divine → 3 items alone; converted at
-			// 530*529/(3*530) = 529/3 chaos, 7/3 * 529/3 = 3703/9 → 9 items.
-			// Entry ceil(9 * 10*11/10) = 99 chaos (33 if the conversion were ignored).
+			// Sell at 7/3 divine and convert at 529/3c, for 3703/9c
+			// per item. The nine-item lot costs 9 × 11c.
 			name: "conversion proceeds enlarge the lot",
 			play: lotPlay(ModeOneHop, 1, 0, 10, buy(ChaosID, 10, 1, 10), sell(DivineID, 8, 3, 8), sell(ChaosID, 530, 3, 530)),
 			run:  99,
@@ -627,41 +520,39 @@ func TestKeepCritical_LotRunCostBoundaries(t *testing.T) {
 			scale: nullScale(),
 		},
 		{
-			// A full tick sells at 1*(1-1)/1 = 0: there are no proceeds to make whole.
+			// A 1:1 sell adjusts to zero proceeds.
 			name: "a sell worth nothing has no executable lot",
 			play: lotPlay(ModeDirect, 1, -1, 10, buy(ChaosID, 1, 35, 1), sell(ChaosID, 1, 1, 1)),
 			run:  inf,
 		},
 		{
-			// An infinite expectation scales nothing: one 12-item lot, 1162 chaos.
+			// An infinite expectation runs one two-item lot at 5c.
 			name: "a non-finite expectation runs one lot",
-			play: lotPlay(ModeDirect, 1, inf, 10, buy(ChaosID, 96, 1, 120), sell(ChaosID, 130, 1, 120)),
-			run:  1162,
+			play: lotPlay(ModeDirect, 1, inf, 10, buy(ChaosID, 9, 4, 120), sell(ChaosID, 10, 2, 120)),
+			run:  5,
 		},
 		{
-			// The Fiend triangle with E = 5: ceil(100/5) = 20 flips need
-			// ceil(20/8) = 3 lots of 8 cards: 24 cards, 3 x 1258 = 3774 chaos,
-			// gain 5 x 24 = 120, ceil(24/10) = 3 hours.
+			// Selling at 26:7 takes lots of seven. Twenty flips to reach
+			// 100c at 5c each round up to 21, at 158c per item.
 			name:  "flips beyond one lot take whole lots",
-			play:  lotPlay(ModeOneHop, 1, 5, 10, buy(ChaosID, 157, 1, 1114), sell(DivineID, 27, 1, 24), sell(ChaosID, 176, 1, 176)),
-			run:   3774,
-			scale: &PlayScale{Flips: 24, Gain: 120, Investment: 3774, Hours: 3},
+			play:  lotPlay(ModeOneHop, 1, 5, 10, buy(ChaosID, 157, 1, 1114), sell(DivineID, 27, 7, 24), sell(ChaosID, 176, 1, 176)),
+			run:   3318,
+			scale: &PlayScale{Flips: 21, Gain: 105, Investment: 3318, Hours: 3},
 		},
 		{
-			// Entry 24*25/24 = 25 divine, sell 27*23/24 = 207/8 → 8 cards:
-			// ceil(8 x 25) = 200 divine at the entry hour's 176 = 35200 chaos.
+			// Sell at 26 divine. One item costs 25 divine at the scored
+			// hour's 176c per divine.
 			name: "a divine entry is valued at its scored hour's rate",
 			play: lotPlay(ModeDirect, 176, 0, 10, buy(DivineID, 24, 1, 24), sell(DivineID, 27, 1, 24)),
-			run:  35200,
+			run:  4400,
 		},
 		{
-			// E = 1e-18: 1e20 flips in ceil(1e20/12) lots of 12 items, about
-			// 1e20 items at 1162/12 chaos each, gain 1e-18 x 1e20 = 100,
-			// 1e20 hours at depth 1 — finite beyond int64.
+			// At E = 1e-18, one-item lots cost 97c each. There are 1e20
+			// flips and hours at depth one, finite beyond int64.
 			name:  "an enormous flip count stays finite",
 			play:  lotPlay(ModeDirect, 1, 1e-18, 1, buy(ChaosID, 96, 1, 120), sell(ChaosID, 130, 1, 120)),
-			run:   1162 * 1e20 / 12,
-			scale: &PlayScale{Flips: 1e20, Gain: 100, Investment: 1162 * 1e20 / 12, Hours: 1e20},
+			run:   97 * 1e20,
+			scale: &PlayScale{Flips: 1e20, Gain: 100, Investment: 97 * 1e20, Hours: 1e20},
 		},
 		{
 			// 100/5e-324 overflows: infinitely many flips cost +Inf, all null.
@@ -671,12 +562,12 @@ func TestKeepCritical_LotRunCostBoundaries(t *testing.T) {
 			scale: nullScale(),
 		},
 		{
-			// 40:4 and 52:4 are 10 and 13 chaos with no undercut: a whole one-item
-			// lot keeps Investment x ceil(100/2) = 10 x 50 = 500.
+			// Buy at 11c and sell at 12c. The adjusted buy agrees with
+			// Investment, so 50 single-item lots cost 550c.
 			name:  "a whole one-item lot keeps investment times flips",
-			play:  lotPlay(ModeDirect, 1, 2, 5, buy(ChaosID, 40, 4, 0), sell(ChaosID, 52, 4, 0)),
-			run:   500,
-			scale: &PlayScale{Flips: 50, Gain: 100, Investment: 500, Hours: 10},
+			play:  lotPlay(ModeDirect, 1, 2, 5, buy(ChaosID, 10, 1, 10), sell(ChaosID, 13, 1, 10)),
+			run:   550,
+			scale: &PlayScale{Flips: 50, Gain: 100, Investment: 550, Hours: 10},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

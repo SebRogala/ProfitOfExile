@@ -981,38 +981,49 @@ func pageKeys(page PlaysPage) []string {
 	return keys
 }
 
-// lotParityCases is the current server answer of the parity cases the POE-489
-// lot rule changes; the fixture keeps the historical client-chain answer. Each
-// run cost and scale is the one lotParityRunCosts states (plays_display_test.go).
+// lotParityCases records the current server answers for the parity cases that
+// depend on lotParityRunCosts. The fixture keeps the historical client answers.
 //
-// "run cost bounds in chaos" keeps [100.5, 402] chaos: only the Spreadless 170
-// one-item lots at 171; the chaos Breach Thread flip now costs 55 and every
-// other play more than 402 or +Inf. "run cost bound in divine" keeps at most
-// 2.01 x 200 = 402 chaos: those 55 and 171 plays. Both keep the no-filters
-// (expected) order, and neither keeps a hop, so neither shows the convert
-// column. "sort fastest" orders by the scale hours, null last, ties in served
-// order: the 1-hour plays, then Apocalypse Window at ceil(138/1) = 138, then
-// the Journey Tattoo hop at ceil(400000/1000) = 400, then expected-roi-1e-18 at
-// 1e17, then every null.
+// Both budgets include a hop and keep served order. The upper bound converts
+// to 401.99999999999994c, excluding Young Recipe at 402c. Only the divine
+// query admits the 11c Breach Thread flip, below the chaos minimum of 100.5c.
+// Fastest orders by hours with served order breaking ties: the one-hour plays,
+// Apocalypse Window at two hours, expected-roi-1e-18 at 1e17 hours, then nulls.
 var lotParityCases = map[string]struct {
 	matched     int
 	showConvert bool
 	keys        []string
 }{
 	"run cost bounds in chaos": {
-		matched: 2, showConvert: false,
+		matched: 10, showConvert: true,
 		keys: []string{
+			"direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Threads/BreachThread",
+			"day:direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Threads/BreachThread",
+			"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaiddJunkNewest",
+			"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaiddJunkNewest",
+			"1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues",
+			"day:1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues",
 			"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencySpreadless170",
 			"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencySpreadless170",
+			"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues",
+			"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues",
 		},
 	},
 	"run cost bound in divine": {
-		matched: 4, showConvert: false,
+		matched: 12, showConvert: true,
 		keys: []string{
+			"direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Threads/BreachThread",
+			"day:direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Threads/BreachThread",
+			"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaiddJunkNewest",
+			"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaiddJunkNewest",
+			"1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues",
+			"day:1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues",
 			"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Threads/BreachThread",
 			"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Threads/BreachThread",
 			"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencySpreadless170",
 			"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencySpreadless170",
+			"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues",
+			"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues",
 		},
 	},
 	"sort fastest": {
@@ -1023,6 +1034,7 @@ var lotParityCases = map[string]struct {
 			"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaidd",
 			"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Tattoos/JourneyTattooTwoSided",
 			"direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Tattoos/JourneyTattoo",
+			"1-hop:Metadata/Items/Tattoos/JourneyTattoo|Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Currency/CurrencyRerollRare",
 			"1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues",
 			"direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Threads/BreachThread",
 			"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyYoungRecipe",
@@ -1032,14 +1044,13 @@ var lotParityCases = map[string]struct {
 			"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaidd",
 			"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Tattoos/JourneyTattooTwoSided",
 			"day:direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Tattoos/JourneyTattoo",
+			"day:1-hop:Metadata/Items/Tattoos/JourneyTattoo|Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Currency/CurrencyRerollRare",
 			"day:1-hop:Metadata/Items/Threads/BreachThread|Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues",
 			"day:direct:Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Threads/BreachThread",
 			"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyYoungRecipe",
 			"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Maps/MapMawrBlaiddJunkNewest",
 			"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/DivinationCards/DivinationCardApocalypseWindow",
 			"day:direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/DivinationCards/DivinationCardApocalypseWindow",
-			"1-hop:Metadata/Items/Tattoos/JourneyTattoo|Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Currency/CurrencyRerollRare",
-			"day:1-hop:Metadata/Items/Tattoos/JourneyTattoo|Metadata/Items/Currency/CurrencyModValues|Metadata/Items/Currency/CurrencyRerollRare",
 			"synthetic:expected-roi-1e-18",
 			"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Currency/CurrencyModValues",
 			"direct:Metadata/Items/Currency/CurrencyRerollRare|Metadata/Items/Threads/BreachThread",
@@ -1429,8 +1440,7 @@ func TestKeepRegression_ApocalypsePostingRunCostBudget(t *testing.T) {
 
 // keep:regression — AC-1 and AC-2 at the player's max-run-cost filter: the
 // Fiend 1-hop and the Dread analog, persisted from the engine's own answer over
-// their stored hours, are hidden by an 800-chaos ceiling and served at a
-// ceiling of exactly their lot cost.
+// their stored hours, are served at their exact lot cost and excluded below it.
 func TestKeepRegression_LotRunCostBudget(t *testing.T) {
 	pool := integrationPool(t)
 	// Registered first so its cleanup (market rows, cursor, league) runs after
@@ -1484,9 +1494,8 @@ func TestKeepRegression_LotRunCostBudget(t *testing.T) {
 	served := pageKeys(unfiltered)
 	ceiling := func(c float64) *float64 { return &c }
 
-	// The control: Fiend's chaos flip sells whole (1114*1113/1114 = 1113) for one
-	// card at ceil(157*1115/1114) = 158 chaos, so an 800 ceiling keeps it and an
-	// empty page cannot pass for an exclusion.
+	// The control: Fiend's chaos flip sells whole at 1113c for one card
+	// bought at 158c, so an 800c ceiling keeps it.
 	control := directKey(chaosID, fiendID)
 	at800 := page(t, ceiling(800))
 	if indexOf(pageKeys(at800), control) < 0 {
@@ -1501,10 +1510,10 @@ func TestKeepRegression_LotRunCostBudget(t *testing.T) {
 		key     string
 		lotCost float64
 	}{
-		// ceil(8 * 157*1115/1114) = 1258 chaos (TestKeepRegression_FiendLotRunCost).
-		{"fiend", fiendHopKey, 1258},
-		// ceil(224 * 4*10/9) = 996 chaos (TestKeepRegression_DreadLotRunCost).
-		{"dread", dreadHopKey, 996},
+		// One card at 158c (TestKeepRegression_FiendLotRunCost).
+		{"fiend", fiendHopKey, 158},
+		// Seven essences at 5c each (TestKeepRegression_DreadLotRunCost).
+		{"dread", dreadHopKey, 35},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if indexOf(served, tc.key) < 0 {
@@ -1519,8 +1528,12 @@ func TestKeepRegression_LotRunCostBudget(t *testing.T) {
 			if stored != tc.lotCost {
 				t.Errorf("stored run_investment = %v, want the lot cost %v", stored, tc.lotCost)
 			}
-			if i := indexOf(pageKeys(at800), tc.key); i >= 0 {
-				t.Errorf("served at an 800-chaos ceiling with run cost %v, want hidden", at800.Plays[i].Display.RunInvestment)
+			if indexOf(pageKeys(at800), tc.key) < 0 {
+				t.Errorf("hidden at an 800-chaos ceiling: %q", pageKeys(at800))
+			}
+			belowCost := page(t, ceiling(tc.lotCost-1))
+			if i := indexOf(pageKeys(belowCost), tc.key); i >= 0 {
+				t.Errorf("served at a %v-chaos ceiling with run cost %v, want hidden", tc.lotCost-1, belowCost.Plays[i].Display.RunInvestment)
 			}
 			atCost := page(t, ceiling(tc.lotCost))
 			i := indexOf(pageKeys(atCost), tc.key)

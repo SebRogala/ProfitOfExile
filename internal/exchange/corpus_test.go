@@ -1838,7 +1838,7 @@ func legSell(quote, item, n int64) [4]int64 { return [4]int64{1, quote, item, n}
 // wantLotRunCost asserts the single run cost the budget filter and the display
 // both read: the stored raw value, the row's RunInvestment and the scale's
 // investment, with the scale counting exactly one lot of lotItems.
-func wantLotRunCost(t *testing.T, play Play, lotItems, runCost float64) {
+func wantLotRunCost(t *testing.T, play Play, flips, runCost float64) {
 	t.Helper()
 	if raw := rawRunInvestment(play); raw != runCost {
 		t.Errorf("%s: stored run cost = %v, want %v", play.Key, raw, runCost)
@@ -1848,10 +1848,10 @@ func wantLotRunCost(t *testing.T, play Play, lotItems, runCost float64) {
 		t.Errorf("%s: display runInvestment = %v, want %v", play.Key, d.RunInvestment, runCost)
 	}
 	if d.Scale == nil {
-		t.Fatalf("%s: scale = null, want one lot of %v", play.Key, lotItems)
+		t.Fatalf("%s: scale = null, want %v flips", play.Key, flips)
 	}
-	if float64(d.Scale.Flips) != lotItems || float64(d.Scale.Investment) != runCost {
-		t.Errorf("%s: scale flips %v investment %v, want one lot of %v for %v", play.Key, d.Scale.Flips, d.Scale.Investment, lotItems, runCost)
+	if float64(d.Scale.Flips) != flips || float64(d.Scale.Investment) != runCost {
+		t.Errorf("%s: scale flips %v investment %v, want %v flips for %v", play.Key, d.Scale.Flips, d.Scale.Investment, flips, runCost)
 	}
 }
 
@@ -1866,13 +1866,11 @@ func TestKeepRegression_FiendLotRunCost(t *testing.T) {
 	if !play.NoOffers {
 		t.Errorf("NoOffers = false, want the report's empty card side")
 	}
-	// Sell: 27*(24-1)/24 = 207/8 divine a card, whole only for 8 cards.
-	// Convert: 207/8 * 176*(176-1)/176 = 207*175/8 = 36225/8 chaos, still 8.
-	// Entry: ceil(8 * 157*(1114+1)/1114) = ceil(1400440/1114) = ceil(1257.13) = 1258 chaos.
-	const lotCards, lotCost = 8, 1258
-	// One lot covers the 100-chaos scale target when 8 cards return >= 100.
+	// Selling 26 divine and converting at 175c both clear whole for one
+	// card, bought at 158c.
+	const lotCards, lotCost = 1, 158
 	if play.ExpectedRoi < 100.0/lotCards {
-		t.Fatalf("ExpectedRoi = %v, want at least 100/8 so the run is one lot", play.ExpectedRoi)
+		t.Fatalf("ExpectedRoi = %v, want at least 100/%d so the run is one lot", play.ExpectedRoi, lotCards)
 	}
 	wantLotRunCost(t, play, lotCards, lotCost)
 }
@@ -1888,20 +1886,18 @@ func TestKeepRegression_DreadLotRunCost(t *testing.T) {
 	if !play.NoOffers || !play.LowCoverage {
 		t.Errorf("NoOffers %v LowCoverage %v, want the reported sibling's two marks", play.NoOffers, play.LowCoverage)
 	}
-	// Sell: 33*(32-1)/(7*32) = 1023/224 divine an essence, whole only for 224.
-	// Convert: 1023/224 * 175 = 25575/32 chaos, so 224 still suffices.
-	// Entry: ceil(224 * 4*(9+1)/9) = ceil(8960/9) = ceil(995.56) = 996 chaos.
-	const lotItems, lotCost = 224, 996
+	// Selling at 32/7 divine requires seven essences even though converting
+	// at 175c yields a whole 800c per essence. Entry is 7 × 5c.
+	const lotItems, lotCost = 7, 35
 	if play.ExpectedRoi < 100.0/lotItems {
-		t.Fatalf("ExpectedRoi = %v, want at least 100/224 so the run is one lot", play.ExpectedRoi)
+		t.Fatalf("ExpectedRoi = %v, want at least 100/%d so the run is one lot", play.ExpectedRoi, lotItems)
 	}
 	wantLotRunCost(t, play, lotItems, lotCost)
 }
 
 // wholeLotHopRows is fourteen identical hours of a triangle whose legs are all
 // whole for one item: buy at 750:1 on its 1/750 step for 751 chaos, sell at 6:1
-// divine on a 1/3 step for 6*2/3 = 4 divine, convert at 200:1 on 1/200 for 199
-// chaos a divine.
+// divine on a 1/3 scoring step, convert at 200:1 for 199 chaos a divine.
 func wholeLotHopRows() []StoredRow {
 	var rows []StoredRow
 	for back := 13; back >= 0; back-- {
@@ -1976,12 +1972,11 @@ func TestKeepCritical_DirectLotRunCost(t *testing.T) {
 
 	play := playByKey(t, result, directKey(chaosID, lotDirectID))
 	wantLegPairs(t, play, legBuy(96, 1, 120), legSell(130, 1, 120))
-	// Sell: 130*(120-1)/120 = 1547/12 chaos an item, whole only for 12.
-	// Entry: ceil(12 * 96*(120+1)/120) = ceil(5808/5) = ceil(1161.6) = 1162 chaos
-	// (not 12 x ceil(96.8) = 1164, nor Investment x 12 = 1161.6).
-	const lotItems, lotCost = 12, 1162
-	if play.ExpectedRoi < 100.0/lotItems {
-		t.Fatalf("ExpectedRoi = %v, want at least 100/12 so the run is one lot", play.ExpectedRoi)
+	// Sell at 129c, so one item clears whole. The target needs four
+	// one-item lots, each bought at 97c.
+	const flips, runCost = 4, 388
+	if play.ExpectedRoi < 100.0/flips || play.ExpectedRoi >= 100.0/(flips-1) {
+		t.Fatalf("ExpectedRoi = %v, want four flips to reach 100 chaos", play.ExpectedRoi)
 	}
-	wantLotRunCost(t, play, lotItems, lotCost)
+	wantLotRunCost(t, play, flips, runCost)
 }

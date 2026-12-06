@@ -48,9 +48,6 @@ func executionLot(play Play) (*big.Int, float64) {
 	if rawEntry <= 0 || math.IsNaN(rawEntry) || math.IsInf(rawEntry, 0) || rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
 		return nil, math.Inf(1)
 	}
-	if lot.Cmp(big.NewInt(1)) == 0 && entry.IsInt() {
-		return lot, play.Investment
-	}
 	quote := new(big.Rat).Mul(entry, new(big.Rat).SetInt(lot))
 	whole, remainder := new(big.Int), new(big.Int)
 	whole.QuoRem(quote.Num(), quote.Denom(), remainder)
@@ -62,25 +59,21 @@ func executionLot(play Play) (*big.Int, float64) {
 }
 
 func executionPrice(leg Leg, buy bool) *big.Rat {
-	if leg.PriceItemQty <= 0 || leg.PriceQuoteQty <= 0 || leg.Tick < 0 || math.IsNaN(leg.Tick) || math.IsInf(leg.Tick, 0) {
+	if leg.PriceItemQty <= 0 || leg.PriceQuoteQty <= 0 {
 		return nil
 	}
-	price := new(big.Rat).SetFrac(big.NewInt(leg.PriceQuoteQty), big.NewInt(leg.PriceItemQty))
-	if leg.Tick == 0 {
-		return price
-	}
-	n := new(big.Rat).SetFloat64(math.Round(1 / leg.Tick))
-	if n == nil || n.Sign() <= 0 {
-		return nil
-	}
-	factor := new(big.Rat).Set(n)
+	quote, items := big.NewInt(leg.PriceQuoteQty), big.NewInt(leg.PriceItemQty)
+	step := big.NewInt(-1)
 	if buy {
-		factor.Add(factor, big.NewRat(1, 1))
-	} else {
-		factor.Sub(factor, big.NewRat(1, 1))
+		step.SetInt64(1)
 	}
-	if factor.Sign() <= 0 {
+	if leg.PriceQuoteQty >= leg.PriceItemQty {
+		quote.Add(quote, step)
+	} else {
+		items.Sub(items, step)
+	}
+	if quote.Sign() <= 0 {
 		return nil
 	}
-	return price.Mul(price, factor.Quo(factor, n))
+	return new(big.Rat).SetFrac(quote, items)
 }

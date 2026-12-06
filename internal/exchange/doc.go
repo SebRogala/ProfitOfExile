@@ -189,8 +189,10 @@
 //     construction — both sides priced at the same entry, not two independent
 //     measurements.
 //   - Display.RunInvestment and the stored run_investment use executionRun in
-//     lot.go, the current run-cost formula owner. Exact feed pairs and tick
-//     denominators determine the smallest lot with whole sell proceeds at each
+//     lot.go, the current run-cost formula owner. Each leg adjusts its own
+//     posting by one quote unit when quote quantity is at least item quantity,
+//     or by one item otherwise. The buy offers more and the sell asks less.
+//     Those prices determine the smallest lot with whole sell proceeds at each
 //     cumulative conversion. Buy cost rounds up once per lot in entry-quote
 //     units and uses Investment's scored-hour chaos valuation. Scaling takes
 //     whole lots, at least one; a nonpositive or nonfinite ExpectedRoi uses one
