@@ -1361,6 +1361,72 @@ func TestPlaysPage_NoOffersOnlyKeepsServedOrder(t *testing.T) {
 	}
 }
 
+// keep:regression — the shared scoring tick hid a one-card run from the budget page.
+func TestKeepRegression_ApocalypsePostingRunCostBudget(t *testing.T) {
+	pool := integrationPool(t)
+	scope := registerSecondLeague(t, pool, "ApocalypsePostingBudgetLeague")
+	repo := newPlaysRepository(t, pool, scope)
+	ctx := context.Background()
+
+	const item = "ApocalypsePosting"
+	const wantCost = 192
+	key := directKey(ChaosID, item)
+	play := lotPlay(ModeDirect, 1, 102, 1,
+		lotLeg{action: "buy", quote: ChaosID, q: 191, i: 1, n: 191},
+		lotLeg{action: "sell", quote: ChaosID, q: 549, i: 1, n: 191},
+	)
+	play.Key = key
+	for i := range play.Legs {
+		play.Legs[i].Item = item
+	}
+	result := keyedPlays(HorizonRecent)
+	result.League = scope.ID()
+	result.Plays = []Play{play}
+	if err := repo.ReplacePlays(ctx, scope, []Result{result}); err != nil {
+		t.Fatalf("ReplacePlays: %v", err)
+	}
+
+	var stored float64
+	if err := pool.QueryRow(ctx,
+		`SELECT run_investment FROM currency_exchange_plays WHERE league = $1 AND horizon = $2 AND play_key = $3`,
+		scope.ID(), string(HorizonRecent), key).Scan(&stored); err != nil {
+		t.Fatalf("read run_investment: %v", err)
+	}
+	if stored != wantCost {
+		t.Errorf("stored run_investment = %v, want %d chaos", stored, wantCost)
+	}
+
+	budget := 1000.0
+	for _, tc := range []struct {
+		name      string
+		investMax *float64
+	}{
+		{name: "uncapped"},
+		{name: "1000 chaos budget", investMax: &budget},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := repo.PlaysPage(ctx, scope, PlaysPageQuery{
+				Mode: "all", Horizon: HorizonRecent, Page: 1, PageSize: PageSizeAll,
+				Sort: SortExpected, Unit: UnitChaos, InvestMax: tc.investMax,
+			})
+			if err != nil {
+				t.Fatalf("PlaysPage: %v", err)
+			}
+			if keys := pageKeys(got); len(keys) != 1 || keys[0] != key {
+				t.Fatalf("page keys = %q, want [%q] (stored run cost %v chaos)", keys, key, stored)
+			}
+			display := got.Plays[0].Display
+			if display == nil || display.Scale == nil {
+				t.Fatalf("display = %+v, want a one-card Scale", display)
+			}
+			if display.RunInvestment != wantCost || display.Scale.Investment != wantCost || display.Scale.Flips != 1 {
+				t.Errorf("run cost = %v, Scale cost = %v, Scale flips = %v, want %d chaos for one card",
+					display.RunInvestment, display.Scale.Investment, display.Scale.Flips, wantCost)
+			}
+		})
+	}
+}
+
 // keep:regression — AC-1 and AC-2 at the player's max-run-cost filter: the
 // Fiend 1-hop and the Dread analog, persisted from the engine's own answer over
 // their stored hours, are hidden by an 800-chaos ceiling and served at a
