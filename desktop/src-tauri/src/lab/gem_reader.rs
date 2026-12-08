@@ -559,7 +559,12 @@ fn describe(read: &LabGemRead) -> String {
 
 /// The webview events a commit produces, in emit order: (event name, payload name).
 fn gem_commit_events(commit: &GemCommit) -> Vec<(&'static str, Option<String>)> {
-    Vec::new()
+    let mut events = Vec::new();
+    if commit.replaced {
+        events.push(("gems-cleared", None));
+    }
+    events.extend(commit.names.iter().cloned().map(|name| ("gem-detected", Some(name))));
+    events
 }
 
 /// The lock-free adapter: emit, send and log a commit.
@@ -572,16 +577,17 @@ pub(crate) fn publish_gem_commit(app: &AppHandle, commit: GemCommit) {
         app,
         format!("Gem read: {} — held {:?}{}", describe(&commit.read), commit.names, if commit.replaced { "" } else { " (unchanged)" }),
     );
+    for (event, name) in gem_commit_events(&commit) {
+        let result = match name {
+            Some(name) => app.emit(event, name),
+            None => app.emit(event, ()),
+        };
+        if let Err(e) = result {
+            log::warn!("emit {} failed: {}", event, e);
+        }
+    }
     if !commit.replaced {
         return;
-    }
-    if let Err(e) = app.emit("gems-cleared", ()) {
-        log::warn!("emit gems-cleared failed: {}", e);
-    }
-    for name in &commit.names {
-        if let Err(e) = app.emit("gem-detected", name) {
-            log::warn!("emit gem-detected failed: {}", e);
-        }
     }
     if let Err(e) = app.emit("status-changed", &commit.status) {
         log::warn!("emit status-changed failed: {}", e);
