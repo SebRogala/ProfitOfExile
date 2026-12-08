@@ -557,6 +557,11 @@ fn describe(read: &LabGemRead) -> String {
     format!("{:?} set: {}", read.set, slots.join(" | "))
 }
 
+/// The webview events a commit produces, in emit order: (event name, payload name).
+fn gem_commit_events(commit: &GemCommit) -> Vec<(&'static str, Option<String>)> {
+    Vec::new()
+}
+
 /// The lock-free adapter: emit, send and log a commit.
 pub(crate) fn publish_gem_commit(app: &AppHandle, commit: GemCommit) {
     if !gem_publication_current(&app.state::<AppState>(), &commit) { return; }
@@ -1236,6 +1241,25 @@ mod tests {
     mod keep_critical {
         use super::*;
 
+        // keep:critical — A spurious clear silently empties the comparator and queues the selected gem.
+        #[test]
+        fn unchanged_gem_read_replays_without_clearing_the_comparator() {
+            let state = test_app_state();
+            with_vocab(&state);
+            let token = arm_gem_context(&state);
+            let frame = blank();
+            let read = || press(&state, token, &frame, centre_of(0), &["Reave of Ruin"]);
+            committed(read()).expect("first press committed");
+            let second = committed(read()).expect("second press committed");
+            assert!(!second.replaced);
+
+            let events = gem_commit_events(&second);
+            assert!(
+                !events.is_empty() && events.iter().all(|(event, _)| *event != "gems-cleared"),
+                "expected a replay without gems-cleared, got {events:?}"
+            );
+        }
+
         /// Silent consequence: an empty or unrelated region becomes a held
         /// gem name that the overlay prices as a real choice.
         #[test]
@@ -1334,6 +1358,35 @@ mod tests {
 
     mod keep_regression {
         use super::*;
+
+        // keep:regression — POE-552.
+        #[test]
+        fn rereading_the_same_three_gems_replays_them_in_held_order() {
+            use crate::lab::commands::{gem_read_identity, prepare_gem_context};
+
+            let state = test_app_state();
+            with_refs(&state, fixture_refs().clone());
+            let frame = fixture_frame();
+            let read = || {
+                let token = prepare_gem_context(&state, gem_read_identity(&state)).unwrap();
+                committed(press(&state, token, &frame, None, &[])).expect("press committed")
+            };
+            let first = read();
+            let second = read();
+            assert!(first.replaced);
+            assert!(!second.replaced);
+            assert_eq!(held(&state), truth());
+
+            let detections: Vec<_> = truth()
+                .into_iter()
+                .map(|name| ("gem-detected", Some(name)))
+                .collect();
+            assert_eq!(gem_commit_events(&second), detections);
+
+            let mut first_events = vec![("gems-cleared", None)];
+            first_events.extend(detections);
+            assert_eq!(gem_commit_events(&first), first_events);
+        }
 
         #[test]
         fn the_real_kbm_choice_commits_its_three_transfigured_gems() {
