@@ -393,7 +393,7 @@ func TestTradeLookup_KnownNamesReachGate(t *testing.T) {
 }
 
 func TestTradeLookup_InvalidVariantNeverReachesGate(t *testing.T) {
-	for _, variant := range []string{"0", "-1", "01", "20/", "/20", "20//20", "20/020", "20/-1", "1.0", "20/20c", "21c", "20/20junk", "20/100", " 20"} {
+	for _, variant := range []string{"0", "-1", "01", "20/", "/20", "20//20", "20/020", "20/-1", "1.0", "20/20cc", "21C", "20/20junk", "20/100", " 20"} {
 		t.Run(variant, func(t *testing.T) {
 			gate := &recordingTradeSubmitter{}
 			handler := TradeLookup(gate, nil, league.Historical("Mirage"), time.Second, nil, nil)

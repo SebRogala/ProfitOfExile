@@ -3,20 +3,13 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
 	"profitofexile/internal/lab"
 	"profitofexile/internal/trade"
 )
-
-// Dedication compare rows carry variant 21/23c while the desktop submits its
-// corrupted-market lookups under the 21/23 key, and the server's own trade gate
-// (which searches corrupted:false) may store under that same key. These cases
-// pin which stored result a row shows, through submit and compare over HTTP.
 
 // dedicationTradeGem is a transfigured name (" of " puts it in the transfigured
 // pool); the test only needs the corpus and the cache to agree on it.
@@ -87,18 +80,8 @@ func dedicationCompareTarget() string {
 
 func TestKeepRegression_DedicationCompareAttachesDesktopCorruptedTradeResult(t *testing.T) {
 	tradeCache := trade.NewTradeCache(10, dedicationScope)
-
-	body, err := json.Marshal(tradeResultWith(dedicationTradeGem, "21/23", 280, true, true))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/api/trade/submit", strings.NewReader(string(body)))
-	req.Header.Set("Content-Type", "application/json")
-	sw := httptest.NewRecorder()
-	submitRouter(tradeCache, nil).ServeHTTP(sw, req)
-	if sw.Code != http.StatusNoContent {
-		t.Fatalf("submit status = %d, want 204 (body %s)", sw.Code, sw.Body.String())
-	}
+	tradeCache.For(dedicationScope).Set(trade.CacheKey(dedicationTradeGem, "21/23c"),
+		tradeResultWith(dedicationTradeGem, "21/23c", 280, true, true))
 
 	row := compareRowNamed(t, CompareAnalysis(nil, dedicationTradeCorpus(t), tradeCache, dedicationScope),
 		dedicationCompareTarget(), dedicationTradeGem)
@@ -107,11 +90,14 @@ func TestKeepRegression_DedicationCompareAttachesDesktopCorruptedTradeResult(t *
 		t.Errorf("row variant = %q, want 21/23c", row.Variant)
 	}
 	if row.Trade == nil {
-		t.Fatalf("row has no trade; want the result submitted for %s 21/23", dedicationTradeGem)
+		t.Fatalf("row has no trade; want the result cached for %s 21/23c", dedicationTradeGem)
 	}
-	if row.Trade.Gem != dedicationTradeGem || row.Trade.Variant != "21/23" || row.Trade.PriceFloor != 280 {
-		t.Errorf("trade = {gem %q, variant %q, floor %v}, want {%q, 21/23, 280}",
+	if row.Trade.Gem != dedicationTradeGem || row.Trade.Variant != "21/23c" || row.Trade.PriceFloor != 280 {
+		t.Errorf("trade = {gem %q, variant %q, floor %v}, want {%q, 21/23c, 280}",
 			row.Trade.Gem, row.Trade.Variant, row.Trade.PriceFloor, dedicationTradeGem)
+	}
+	if len(row.Trade.Listings) != 2 || !row.Trade.Listings[0].Corrupted || !row.Trade.Listings[1].Corrupted {
+		t.Errorf("trade listings = %+v, want the two corrupted listings", row.Trade.Listings)
 	}
 }
 
@@ -129,8 +115,8 @@ func TestKeepCritical_DedicationCompareNeverAttachesUncorruptedTradeResult(t *te
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tradeCache := trade.NewTradeCache(10, dedicationScope)
-			tradeCache.Set(trade.CacheKey(dedicationTradeGem, "21/23"),
-				tradeResultWith(dedicationTradeGem, "21/23", 50, tc.corrupted...))
+			tradeCache.For(dedicationScope).Set(trade.CacheKey(dedicationTradeGem, "21/23c"),
+				tradeResultWith(dedicationTradeGem, "21/23c", 50, tc.corrupted...))
 
 			row := compareRowNamed(t, CompareAnalysis(nil, dedicationTradeCorpus(t), tradeCache, dedicationScope),
 				dedicationCompareTarget(), dedicationTradeGem)
