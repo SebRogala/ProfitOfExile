@@ -3,8 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import Comparator from './Comparator.svelte';
 import wi9ComparatorSource from './Comparator.svelte?raw';
+import { mapCompareRow } from '$lib/api';
+import { defaultSelectedGem } from '$lib/comparator-selection';
 import { applySnapshot } from '$lib/stores/ssot.svelte';
 import { applyServerSlice, resetServerBaseForTests } from '$lib/stores/server-base.svelte';
+import type { TradeLookupResult } from '$lib/tradeApi';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
@@ -19,6 +22,85 @@ afterEach(async () => {
 	document.body.replaceChildren();
 	vi.unstubAllGlobals();
 	resetServerBaseForTests();
+});
+
+type CompareResponseRow = {
+	transfiguredName: string;
+	transfiguredPrice: number;
+	variant: string;
+	signal?: string;
+	trade?: TradeLookupResult;
+};
+
+async function showCompareRows(rows: CompareResponseRow[]) {
+	vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+		const url = new URL(String(input));
+		if (url.pathname.endsWith('/gems/names')) {
+			return Response.json({ names: rows.map((row) => row.transfiguredName) });
+		}
+		if (url.pathname.endsWith('/compare')) {
+			const gems = url.searchParams.get('gems')?.split(',') ?? [];
+			const data = rows.filter((row) => gems.includes(row.transfiguredName));
+			return Response.json({ data });
+		}
+		if (url.pathname.includes('history')) return Response.json({ data: [] });
+		throw new Error('Unexpected request ' + url.pathname);
+	}));
+	const root = document.body.appendChild(document.createElement('div'));
+	flushSync(() => mounted.push(mount(Comparator, { target: root })));
+	const input = root.querySelector<HTMLInputElement>('input.search-input')!;
+	for (const { transfiguredName } of rows) {
+		input.value = transfiguredName;
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		await vi.waitFor(() => {
+			flushSync();
+			expect(root.querySelector('.dropdown-item')?.textContent).toContain(transfiguredName);
+		});
+		root.querySelector('.dropdown-item')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+	}
+	await vi.waitFor(() => {
+		flushSync();
+		expect(root.querySelectorAll('.compare-card')).toHaveLength(rows.length);
+	});
+	return root;
+}
+
+it('keep:regression selects the 42c gem when the 359c gem has a 14c trade floor', async () => {
+	const dearGem = 'Ice Nova of Frostbolts';
+	const rival = 'Ice Nova of Deep Freeze';
+	const fetchedAt = new Date().toISOString();
+	const root = await showCompareRows([
+		{
+			transfiguredName: dearGem,
+			transfiguredPrice: 359,
+			variant: '20/20',
+			trade: {
+				gem: dearGem, variant: '20/20', league: 'Probe League', total: 1,
+				priceFloor: 14, priceCeiling: 14, priceSpread: 0, medianTop10: 14, medianTop3: 14,
+				listings: [{
+					price: 14, currency: 'chaos', chaosPrice: 14, indexedAt: fetchedAt,
+					gemLevel: 20, gemQuality: 20, corrupted: false
+				}],
+				signals: { sellerConcentration: 'THIN', cheapestStaleness: 'FRESH', priceOutlier: false, uniqueAccounts: 1 },
+				divinePrice: 0, tradeUrl: '', fetchedAt
+			}
+		},
+		{ transfiguredName: rival, transfiguredPrice: 42, variant: '20/20' }
+	]);
+
+	expect(root.querySelector('.trade-floor-price')?.textContent).toBe('14c');
+	expect(root.querySelector('.compare-card.queue-selected .card-name')?.textContent).toBe(rival);
+});
+
+it('keep:critical matches the overlay pick when a dumping signal could silently change the queued gem', async () => {
+	const rows = [
+		{ transfiguredName: 'Ice Nova of Frostbolts', transfiguredPrice: 100, variant: '20/20', signal: 'DUMPING' },
+		{ transfiguredName: 'Ice Nova of Deep Freeze', transfiguredPrice: 95, variant: '20/20' }
+	];
+	const root = await showCompareRows(rows);
+
+	expect(root.querySelector('.compare-card.queue-selected .card-name')?.textContent)
+		.toBe(defaultSelectedGem(rows.map(mapCompareRow), null, {}));
 });
 
 it.each(
