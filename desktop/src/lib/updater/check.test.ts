@@ -38,8 +38,8 @@ vi.mock('$lib/proxy', () => ({ getProxySettings: vi.fn() }));
 import { invoke } from '@tauri-apps/api/core';
 import { getProxySettings } from '$lib/proxy';
 import { check, type Update } from '@tauri-apps/plugin-updater';
-import { entitlements } from '$lib/stores/entitlements.svelte';
-import { BETA_MANIFEST_URL, checkForUpdate } from './check';
+import { entitlements, registration } from '$lib/stores/entitlements.svelte';
+import { BETA_MANIFEST_URL, checkForUpdate, checkStableDowngrade } from './check';
 
 /** An offer from the stable arm — `check()` hands these back as-is. */
 function stableOffer(version: string) {
@@ -280,5 +280,99 @@ describe('checkForUpdate on a beta device', () => {
 		vi.mocked(invoke).mockRejectedValue(new Error('beta manifest 404'));
 
 		await expect(checkForUpdate()).rejects.toThrow('github unreachable');
+	});
+});
+
+describe('checkStableDowngrade', () => {
+	const runningBeta = '0.12.0-beta.2';
+	const proxy = 'socks5h://127.0.0.1:1080';
+	const proxySettings = (updaterProxy: string, blocked = '') => ({
+		saved: updaterProxy, inEffect: updaterProxy, savedTrade: true, tradeInEffect: true, updaterProxy, blocked
+	});
+	/** Answer the downgrade-enabled form with an older stable build, anything else with nothing. */
+	function serveOlderStable() {
+		const older = stableOffer('0.11.5');
+		vi.mocked(check).mockImplementation(async (options) => options?.allowDowngrades ? asUpdate(older) : null);
+		return older;
+	}
+
+	beforeEach(() => {
+		registration.state = 'registered';
+		entitlements.role = 'user';
+		entitlements.channel = 'stable';
+	});
+
+	afterEach(() => {
+		registration.state = 'checking';
+	});
+
+	it.each([
+		{ gate: 'a stable running build', version: '0.12.0', state: 'registered', role: 'user', channel: 'stable' },
+		{ gate: 'the beta role', version: runningBeta, state: 'registered', role: 'beta', channel: 'stable' },
+		{ gate: 'the beta channel', version: runningBeta, state: 'registered', role: 'user', channel: 'beta' },
+		{ gate: 'registration still checking', version: runningBeta, state: 'checking', role: 'user', channel: 'stable' },
+		{ gate: 'registration unknown', version: runningBeta, state: 'unknown', role: 'user', channel: 'stable' },
+		{ gate: 'an operator-managed role', version: runningBeta, state: 'registered', role: 'editor', channel: 'stable' }
+	] as const)('keep:critical: $gate never asks the manifest for a downgrade', async ({ version, state, role, channel }) => {
+		// Critical: a downgrade offer reaching an ineligible device is a wrong
+		// install the user never asked for.
+		registration.state = state;
+		entitlements.role = role;
+		entitlements.channel = channel;
+		serveOlderStable();
+
+		expect(await checkStableDowngrade(version)).toBeNull();
+		expect(check).not.toHaveBeenCalled();
+	});
+
+	it('keep:critical: eligibility lost during the proxy lookup never asks the manifest', async () => {
+		vi.mocked(getProxySettings).mockImplementation(async () => {
+			registration.state = 'checking';
+			return proxySettings('');
+		});
+		serveOlderStable();
+
+		expect(await checkStableDowngrade(runningBeta)).toBeNull();
+		expect(check).not.toHaveBeenCalled();
+	});
+
+	it('keep:critical: a blocked proxy rejects with its reason without a direct request', async () => {
+		vi.mocked(getProxySettings).mockResolvedValue(proxySettings('', 'Synthetic proxy rejection'));
+		serveOlderStable();
+
+		await expect(checkStableDowngrade(runningBeta)).rejects.toThrow(new Error('Synthetic proxy rejection'));
+		expect(check).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ route: 'direct', updaterProxy: '', options: { allowDowngrades: true } },
+		{ route: 'proxied', updaterProxy: proxy, options: { allowDowngrades: true, proxy } }
+	])('keep:critical: the $route downgrade check sends exactly its route options', async ({ updaterProxy, options }) => {
+		// Critical: a dropped proxy is a silent direct request; a dropped
+		// allowDowngrades never finds the older build.
+		vi.mocked(getProxySettings).mockResolvedValue(proxySettings(updaterProxy));
+		serveOlderStable();
+
+		await checkStableDowngrade(runningBeta);
+
+		expect(vi.mocked(check).mock.calls).toStrictEqual([[options]]);
+	});
+
+	it.each(['registered', 'unregistered'] as const)('keep:happy: offers the older stable build to an eligible %s user on a beta build', async (state) => {
+		registration.state = state;
+		const older = serveOlderStable();
+
+		expect(await checkStableDowngrade(runningBeta)).toBe(older);
+		expect(older.close).not.toHaveBeenCalled();
+	});
+
+	it.each(['0.12.0', '0.11.5-beta.1'])('keep:critical: rejects and releases a %s offer', async (version) => {
+		// Critical: a newer stable or a prerelease is not the downgrade the user
+		// chose, and an unreleased offer leaks its native handle.
+		const offer = stableOffer(version);
+		vi.mocked(check).mockResolvedValue(asUpdate(offer));
+
+		expect(await checkStableDowngrade(runningBeta)).toBeNull();
+		expect(offer.close).toHaveBeenCalledTimes(1);
 	});
 });

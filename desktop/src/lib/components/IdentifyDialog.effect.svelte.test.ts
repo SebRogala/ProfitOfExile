@@ -398,6 +398,55 @@ describe('Identify Device stable downgrade', () => {
 		expect(button('Install stable')).toBeUndefined();
 	});
 
+	it('keep:happy: closing the dialog releases the displayed offer handle', async () => {
+		const display = stableOffer();
+		serveStable(Promise.resolve(display.handle));
+		await openDialog();
+		await expectText(`v${olderStable}`);
+		expect(display.close).not.toHaveBeenCalled();
+
+		requireButton('Cancel').click();
+
+		await vi.waitFor(() => expect(display.close).toHaveBeenCalledTimes(1));
+	});
+
+	it('keep:happy: a reopened dialog never shows the offer its closed session asked for', async () => {
+		const props = $state({ open: true });
+		const stale = stableOffer();
+		const current = stableOffer('0.11.4');
+		let resolveStale!: (offer: Update) => void;
+		let resolveCurrent!: (offer: Update) => void;
+		serveStable(
+			new Promise<Update>((resolve) => { resolveStale = resolve; }),
+			new Promise<Update>((resolve) => { resolveCurrent = resolve; })
+		);
+		components.push(mount(IdentifyDialog, { target: document.body, props }));
+		flushSync();
+		try {
+			await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(1));
+			requireButton('Cancel').click();
+			flushSync();
+			props.open = false;
+			flushSync();
+			props.open = true;
+			flushSync();
+			await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(2));
+
+			resolveStale(stale.handle);
+			await vi.waitFor(() => expect(stale.close).toHaveBeenCalledTimes(1));
+			await expectText(manualInstall);
+			expect(button('Install stable')).toBeUndefined();
+
+			resolveCurrent(current.handle);
+			await expectText('v0.11.4');
+			expect(document.body.textContent).not.toContain(`v${olderStable}`);
+			expect(current.close).not.toHaveBeenCalled();
+		} finally {
+			resolveStale(stale.handle);
+			resolveCurrent(current.handle);
+		}
+	});
+
 	it.each(['0.12.0', '0.11.5-beta.1'])('keep:happy: rejects and closes a %s downgrade offer', async (version) => {
 		const display = stableOffer(version);
 		serveStable(Promise.resolve(display.handle));
@@ -427,8 +476,14 @@ describe('Identify Device stable downgrade', () => {
 		serveStable(Promise.resolve(stableOffer().handle));
 		await openDialog();
 		await expectText(manualInstall);
+		const proxyLookup = () => vi.mocked(invoke).mock.calls.findIndex(([command]) => command === 'get_proxy_settings');
+		await vi.waitFor(() => expect(proxyLookup()).toBeGreaterThanOrEqual(0));
+		await vi.mocked(invoke).mock.results[proxyLookup()].value;
+		await new Promise((settled) => setTimeout(settled, 0));
+		flushSync();
 		expect(check).not.toHaveBeenCalled();
 		expect(button('Install stable')).toBeUndefined();
+		expect(document.body.textContent).toContain(manualInstall);
 	});
 
 	it.each([
