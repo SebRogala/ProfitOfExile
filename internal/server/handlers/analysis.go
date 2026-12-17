@@ -1133,9 +1133,7 @@ func MarketOverview(cache *lab.Cache, repo *lab.Repository, divineRate *exchange
 
 		type overview struct {
 			AvgTransPrice        float64              `json:"avgTransPrice"`
-			AvgTransPriceDelta   float64              `json:"avgTransPriceDelta"`
 			AvgBaseListings      float64              `json:"avgBaseListings"`
-			AvgBaseListingsDelta float64              `json:"avgBaseListingsDelta"`
 			ActiveGems           int                  `json:"activeGems"`
 			MostVolatileColor    string               `json:"mostVolatileColor"`
 			MostVolatileCV       float64              `json:"mostVolatileCV"`

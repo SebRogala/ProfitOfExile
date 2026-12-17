@@ -233,9 +233,7 @@ export const DEDICATION_POOL_LABELS: Record<DedicationPool, string> = {
 
 export interface MarketOverviewData {
 	avgTransPrice: number;
-	avgTransPriceDelta: number;
 	avgBaseListings: number;
-	avgBaseListingsDelta: number;
 	activeGems: number;
 	mostVolatileColor: string;
 	mostVolatileCV: number;
@@ -716,9 +714,7 @@ export async function fetchMarketOverview(): Promise<MarketOverviewData> {
 	const resp = await get<MarketOverviewData>('/analysis/market-overview');
 	return {
 		avgTransPrice: resp.avgTransPrice || 0,
-		avgTransPriceDelta: resp.avgTransPriceDelta || 0,
 		avgBaseListings: resp.avgBaseListings || 0,
-		avgBaseListingsDelta: resp.avgBaseListingsDelta || 0,
 		activeGems: resp.activeGems || 0,
 		mostVolatileColor: resp.mostVolatileColor || '',
 		mostVolatileCV: resp.mostVolatileCV || 0,

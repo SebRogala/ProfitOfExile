@@ -36,12 +36,6 @@
 		return best;
 	}
 
-	function deltaStr(v: number): string {
-		if (v > 0) return `(+${v})`;
-		if (v < 0) return `(${v})`;
-		return '';
-	}
-
 	const temporalLabels: Record<string, string> = {
 		none: 'None',
 		hourly: 'Hourly',
@@ -71,7 +65,7 @@
 	<div class="overview-grid">
 		<div class="stat-item">
 			<span class="stat-label">Market avg price (transfigured):</span>
-			<span class="stat-value">{formatPrice(data.avgTransPrice)}{#if data.avgTransPriceDelta !== 0} <span class="delta">{deltaStr(data.avgTransPriceDelta)}/12h</span>{/if}</span>
+			<span class="stat-value">{formatPrice(data.avgTransPrice)}</span>
 		</div>
 		<div class="stat-item">
 			<span class="stat-label">Active gems:</span>
@@ -79,7 +73,7 @@
 		</div>
 		<div class="stat-item">
 			<span class="stat-label">Market avg base listings:</span>
-			<span class="stat-value">{data.avgBaseListings}{#if data.avgBaseListingsDelta !== 0} <span class="delta">{deltaStr(data.avgBaseListingsDelta)}/12h</span>{/if}</span>
+			<span class="stat-value">{data.avgBaseListings}</span>
 		</div>
 		{#if data.divineRate > 0}
 		<div class="stat-item">
@@ -241,11 +235,6 @@
 		color: var(--color-lab-text);
 		font-size: 0.9375rem;
 		font-weight: 600;
-	}
-	.delta {
-		color: var(--color-lab-text-secondary);
-		font-weight: 400;
-		font-size: 0.875rem;
 	}
 	.spread {
 		display: flex;
