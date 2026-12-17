@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { DEDICATION_VARIANTS, VARIANTS, type CompareGem } from '$lib/api';
+	import { DEDICATION_VARIANTS, VARIANTS } from '$lib/api';
+	import { defaultSelectedGem } from '$lib/comparator-selection';
 	import { baseGemName, baseGemTradeUrl } from '$lib/trade-utils';
 	import type { TradeLookupResult, TradeSignals } from '$lib/tradeApi';
 	import { hasTradeListings, toListingRow } from '$lib/tradeApi';
@@ -73,54 +74,8 @@
 		untrack(() => controller.pushOverlay());
 	});
 
-	/** Score a gem for auto-selection. Higher = better pick to sell. */
-	function gemPickScore(gem: CompareGem): number {
-		const td = tradeData[gem.name];
-
-		if (td && hasTradeListings(td)) {
-			// Trade data available — use real market data
-			let base = td.signals.priceOutlier ? td.medianTop10 : td.priceFloor;
-			if (td.signals.sellerConcentration === 'MONOPOLY') base *= 0.85;
-			else if (td.signals.sellerConcentration === 'CONCENTRATED' || td.signals.sellerConcentration === 'THIN') base *= 0.95;
-			if (td.total < 5) base *= 0.90; // thin market
-			return base;
-		}
-
-		// No trade data — fall back to ninja + gentle signal adjustments.
-		// Price difference dominates; signals are tiebreakers within 10%.
-		let base = gem.transPrice;
-		if (gem.signal === 'DUMPING') base *= 0.90;
-		else if (gem.signal === 'UNCERTAIN') base *= 0.97;
-		return base;
-	}
-
 	$effect(() => {
-		// Auto-select: most expensive gem, with signal-based tiebreaker within 10%
-		if (visibleResults.length > 0) {
-			let best = visibleResults[0];
-			let bestPrice = best.transPrice;
-			for (const g of visibleResults) {
-				if (g.transPrice > bestPrice) {
-					best = g;
-					bestPrice = g.transPrice;
-				}
-			}
-			// Check if any other gem within 10% scores higher
-			const threshold = bestPrice * 0.90;
-			let bestScore = gemPickScore(best);
-			for (const g of visibleResults) {
-				if (g.name === best.name) continue;
-				if (g.transPrice < threshold) continue; // too cheap, price wins
-				const score = gemPickScore(g);
-				if (score > bestScore) {
-					best = g;
-					bestScore = score;
-				}
-			}
-			controller.state.selectedForQueue = best.name;
-		} else {
-			controller.state.selectedForQueue = null;
-		}
+		controller.state.selectedForQueue = defaultSelectedGem(visibleResults, null, tradeData);
 	});
 
 	let activeVariants = $derived<readonly string[]>(isDedication ? DEDICATION_VARIANTS : VARIANTS);
