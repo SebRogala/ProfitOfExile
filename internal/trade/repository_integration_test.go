@@ -4,6 +4,7 @@ package trade
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"os"
 	"testing"
@@ -265,9 +266,9 @@ func TestLatestLookups_emptyResultReplacesStalePriceOnWarm(t *testing.T) {
 	}
 }
 
-// POE-394: the stored seller count is the result's count, not 0 and not the
-// listing length (7 listings here, 6 sellers).
-func TestInsertTradeLookup_persistsSellerCountReadBackByLatestLookups(t *testing.T) {
+// The measured 6/1/1/1/1 split is a monopoly. The legacy estimate gives
+// the busiest seller only 2 listings.
+func TestKeepRegression_TradeLookupRestoresBusiestSellerCount(t *testing.T) {
 	pool := tradeIntegrationPool(t)
 	ctx := context.Background()
 	repo := NewRepository(pool)
@@ -277,11 +278,11 @@ func TestInsertTradeLookup_persistsSellerCountReadBackByLatestLookups(t *testing
 	registerTradeLeague(t, pool, leagueID)
 	cleanupTradeGem(t, pool, gem)
 	scope := league.Historical(leagueID)
-	listings := make([]TradeListingDetail, 7)
+	listings := make([]TradeListingDetail, 10)
 	for i := range listings {
 		listings[i] = TradeListingDetail{Price: float64(10 + i), Currency: "chaos"}
 	}
-	row := BuildResult(gem, variant, leagueID, SearchResponse{Total: 7}, listings, SellerCounts{Unique: 6}, 200)
+	row := BuildResult(gem, variant, leagueID, SearchResponse{Total: 10}, listings, SellerCounts{Unique: 5, TopListings: 6}, 200)
 	if err := repo.InsertTradeLookup(ctx, scope, row, "desktop"); err != nil {
 		t.Fatalf("InsertTradeLookup: %v", err)
 	}
@@ -292,8 +293,8 @@ func TestInsertTradeLookup_persistsSellerCountReadBackByLatestLookups(t *testing
 		leagueID, gem, variant).Scan(&stored); err != nil {
 		t.Fatalf("read stored unique_accounts: %v", err)
 	}
-	if stored != 6 {
-		t.Errorf("stored unique_accounts = %d, want 6", stored)
+	if stored != 5 {
+		t.Errorf("stored unique_accounts = %d, want 5", stored)
 	}
 
 	results, err := repo.LatestLookups(ctx, scope, 24)
@@ -302,13 +303,60 @@ func TestInsertTradeLookup_persistsSellerCountReadBackByLatestLookups(t *testing
 	}
 	for _, got := range results {
 		if got.Gem == gem && got.Variant == variant {
-			if got.Signals.UniqueAccounts != 6 || got.Signals.SellerConcentration != "CONCENTRATED" {
-				t.Errorf("read-back signals = %d/%s, want 6/CONCENTRATED", got.Signals.UniqueAccounts, got.Signals.SellerConcentration)
+			if got.Signals.SellerConcentration != "MONOPOLY" {
+				t.Errorf("restored seller concentration = %s, want MONOPOLY", got.Signals.SellerConcentration)
+			}
+			if got.Signals.TopSellerListings != 6 {
+				t.Errorf("restored top seller listings = %d, want 6", got.Signals.TopSellerListings)
+			}
+			if got.Signals.UniqueAccounts != 5 {
+				t.Errorf("restored unique accounts = %d, want 5", got.Signals.UniqueAccounts)
 			}
 			return
 		}
 	}
 	t.Fatal("LatestLookups omitted the stored lookup")
+}
+
+func TestKeepHappy_LatestLookupsRestoresLegacySellerEstimate(t *testing.T) {
+	pool := tradeIntegrationPool(t)
+	ctx := context.Background()
+	const leagueID = "POE-569-trade-legacy-sellers"
+	const gem = "POE569 Legacy Seller Count Gem"
+	const variant = "20/20"
+	registerTradeLeague(t, pool, leagueID)
+	cleanupTradeGem(t, pool, gem)
+
+	fetchedAt := time.Now().UTC()
+	listings := make([]TradeListingDetail, 10)
+	for i := range listings {
+		listings[i] = TradeListingDetail{Price: 10, Currency: "chaos", ChaosPrice: 10, IndexedAt: fetchedAt}
+	}
+	listingsJSON, err := json.Marshal(listings)
+	if err != nil {
+		t.Fatalf("marshal legacy listings: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO trade_lookups (league, time, gem, variant, source, total_listings, unique_accounts, listings)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		leagueID, fetchedAt, gem, variant, "desktop", len(listings), 5, listingsJSON); err != nil {
+		t.Fatalf("insert legacy lookup: %v", err)
+	}
+
+	results, err := NewRepository(pool).LatestLookups(ctx, league.Historical(leagueID), 24)
+	if err != nil {
+		t.Fatalf("LatestLookups: %v", err)
+	}
+	for _, got := range results {
+		if got.Gem == gem && got.Variant == variant {
+			if got.Signals.SellerConcentration != "CONCENTRATED" || got.Signals.TopSellerListings != 0 {
+				t.Errorf("restored seller concentration/top listings = %s/%d, want CONCENTRATED/0",
+					got.Signals.SellerConcentration, got.Signals.TopSellerListings)
+			}
+			return
+		}
+	}
+	t.Fatal("LatestLookups omitted the legacy lookup")
 }
 
 func TestKnownGem_exactRawMembership(t *testing.T) {
