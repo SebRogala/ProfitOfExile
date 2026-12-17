@@ -207,6 +207,155 @@ mod tests {
         build_result("Gem", "20/20", "Test League", "query", 10, listings, SellerCounts { unique: 1, top_listings: 1 }, vector.divine_rate)
     }
 
+    mod keep_regression {
+        use super::*;
+        use chrono::Duration;
+
+        #[test]
+        fn lookup_prices_use_only_convertible_listings() {
+            struct Case {
+                name: &'static str,
+                listings: &'static [(f64, &'static str, i64)],
+                divine_rate: f64,
+                // Input row index and expected chaos price, in display order.
+                rows: &'static [(usize, f64)],
+                // Floor, ceiling, spread, median of three, and full median.
+                aggregates: [f64; 5],
+                staleness: &'static str,
+                outlier: bool,
+            }
+
+            let cases = [
+                Case {
+                    name: "divine without a rate",
+                    listings: &[
+                        (1.0, "divine", 720),
+                        (1.0, "divine", 1),
+                        (1.2, "divine", 1),
+                        (180.0, "chaos", 1),
+                        (190.0, "chaos", 1),
+                    ],
+                    divine_rate: 0.0,
+                    rows: &[(0, 0.0), (1, 0.0), (2, 0.0), (3, 180.0), (4, 190.0)],
+                    aggregates: [180.0, 190.0, 10.0, 185.0, 185.0],
+                    staleness: "STALE",
+                    outlier: false,
+                },
+                Case {
+                    name: "exalted with a positive divine rate",
+                    listings: &[(2.0, "exalted", 720), (50.0, "chaos", 1)],
+                    divine_rate: 200.0,
+                    rows: &[(0, 0.0), (1, 50.0)],
+                    aggregates: [50.0, 50.0, 0.0, 50.0, 50.0],
+                    staleness: "STALE",
+                    outlier: false,
+                },
+                Case {
+                    name: "only one convertible price",
+                    listings: &[(10.0, "chaos", 1), (5.0, "exalted", 1), (1.0, "divine", 720)],
+                    divine_rate: 0.0,
+                    rows: &[(2, 0.0), (1, 0.0), (0, 10.0)],
+                    aggregates: [10.0, 10.0, 0.0, 10.0, 10.0],
+                    staleness: "STALE",
+                    outlier: false,
+                },
+                Case {
+                    name: "divine with a rate joins the median",
+                    listings: &[
+                        (1.0, "divine", 1),
+                        (240.0, "chaos", 1),
+                        (260.0, "chaos", 1),
+                        (400.0, "chaos", 1),
+                    ],
+                    divine_rate: 200.0,
+                    rows: &[(0, 200.0), (1, 240.0), (2, 260.0), (3, 400.0)],
+                    aggregates: [200.0, 400.0, 200.0, 240.0, 250.0],
+                    staleness: "FRESH",
+                    outlier: false,
+                },
+                Case {
+                    name: "all prices unconvertible",
+                    listings: &[(20.0, "exalted", 720), (1.0, "divine", 1), (25.0, "exalted", 720)],
+                    divine_rate: 0.0,
+                    rows: &[(1, 0.0), (0, 0.0), (2, 0.0)],
+                    aggregates: [0.0; 5],
+                    staleness: "FRESH",
+                    outlier: false,
+                },
+                Case {
+                    name: "exalted cannot trigger a price outlier",
+                    listings: &[(2.0, "exalted", 1), (50.0, "chaos", 1), (60.0, "chaos", 1)],
+                    divine_rate: 0.0,
+                    rows: &[(0, 0.0), (1, 50.0), (2, 60.0)],
+                    aggregates: [50.0, 60.0, 10.0, 55.0, 55.0],
+                    staleness: "FRESH",
+                    outlier: false,
+                },
+                Case {
+                    name: "low chaos price remains an outlier",
+                    listings: &[(2.0, "chaos", 1), (50.0, "chaos", 1), (60.0, "chaos", 1)],
+                    divine_rate: 0.0,
+                    rows: &[(0, 2.0), (1, 50.0), (2, 60.0)],
+                    aggregates: [2.0, 60.0, 58.0, 50.0, 50.0],
+                    staleness: "FRESH",
+                    outlier: true,
+                },
+                Case {
+                    name: "zero chaos price is convertible",
+                    listings: &[(0.0, "chaos", 1), (50.0, "chaos", 1), (60.0, "chaos", 1)],
+                    divine_rate: 0.0,
+                    rows: &[(0, 0.0), (1, 50.0), (2, 60.0)],
+                    aggregates: [0.0, 60.0, 60.0, 50.0, 50.0],
+                    staleness: "FRESH",
+                    outlier: true,
+                },
+            ];
+
+            let now = Utc::now();
+            for case in cases {
+                let listings = case.listings.iter().map(|&(price, currency, age)| TradeListingDetail {
+                    price,
+                    currency: currency.to_string(),
+                    chaos_price: 0.0,
+                    indexed_at: now - Duration::minutes(age),
+                    gem_level: 20,
+                    gem_quality: 20,
+                    corrupted: false,
+                }).collect();
+                let top_listings = if case.listings.len() == 5 { 2 } else { 1 };
+                let sellers = SellerCounts {
+                    unique: case.listings.len() as i32 - top_listings + 1,
+                    top_listings,
+                };
+                let result = build_result("Gem", "20/20", "Test League", "query", 42, listings, sellers, case.divine_rate);
+                assert_eq!(
+                    [
+                        result.price_floor, result.price_ceiling, result.price_spread,
+                        result.median_top3, result.median_top10,
+                    ],
+                    case.aggregates,
+                    "{}: price aggregates", case.name,
+                );
+                let signals = serde_json::to_value(result.signals).unwrap();
+                assert_eq!(signals["priceOutlier"], case.outlier, "{}", case.name);
+                assert_eq!(signals["cheapestStaleness"], case.staleness, "{}", case.name);
+                assert_eq!(signals["sellerConcentration"], "THIN", "{}", case.name);
+                assert_eq!(signals["uniqueAccounts"], sellers.unique, "{}", case.name);
+                assert_eq!(signals["topSellerListings"], sellers.top_listings, "{}", case.name);
+                assert_eq!(result.total, 42, "{}", case.name);
+                assert_eq!(result.listings.len(), case.rows.len(), "{}", case.name);
+                for (row, &(source, chaos_price)) in result.listings.iter().zip(case.rows) {
+                    let (price, currency, age) = case.listings[source];
+                    assert_eq!(
+                        (row.price, row.currency.as_str(), row.indexed_at, row.chaos_price),
+                        (price, currency, now - Duration::minutes(age), chaos_price),
+                        "{}: input row {source}", case.name,
+                    );
+                }
+            }
+        }
+    }
+
     mod keep_happy {
         use super::super::*;
         use serde::Deserialize;
