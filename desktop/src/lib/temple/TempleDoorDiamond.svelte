@@ -141,6 +141,7 @@
 	const drawn = $derived(geometry ? geometry.seals.filter(sealVisible) : []);
 	const glyphs = $derived(diamond ? killGlyphs(diamond, offer, offers) : []);
 	const showReason = $derived(doorReason !== null && suggested.length === 0);
+	let settledWidth = $state(0);
 
 	/**
 	 * The two kill marks, in the room's own units, centred on the origin.
@@ -178,7 +179,10 @@
 			<div
 				class="settled"
 				class:fit={showReason}
-				style:--settled-height={settledHeight === undefined ? undefined : `${settledHeight}px`}
+				style:height={showReason && settledHeight !== undefined
+					? `calc(${settledHeight}px - 2 * (var(--frame-padding-y) + var(--frame-border)))`
+					: undefined}
+				bind:clientWidth={settledWidth}
 			>
 				{#if room}
 					<p class="room">{room}</p>
@@ -187,7 +191,13 @@
 				     is pinned INSIDE the shape's own box so it moves with the seal at any
 				     widget size and costs the widget no height — see `ExitLabelPlacement`,
 				     which is the whole of why it cannot leave the footprint. -->
-				<div class="stage" style:--shape-ratio={geometry.aspectRatio}>
+				<div
+					class="stage"
+					style:aspect-ratio={showReason ? geometry.aspectRatio : undefined}
+					style:max-height={showReason && settledWidth > 0
+						? `${settledWidth / geometry.aspectRatio}px`
+						: undefined}
+				>
 					{#if exit && geometry.exitLabel}
 						{@const at = geometry.exitLabel}
 						<!-- ONE label, and only ever on the solid purple seal: `exitLabel` is
@@ -302,22 +312,17 @@
 		width: 100%;
 	}
 
-	/* doorDefaultPlacement clears this envelope for the settled content (ADR-019). */
-	.settled.fit {
-		height: calc(var(--settled-height) - 2 * (var(--frame-padding-y) + var(--frame-border)));
-	}
-
 	.fit .stage {
 		display: flex;
 		align-items: center;
 		flex: 1 1 0;
 		min-height: 0;
+		margin-block: auto;
 		width: auto;
 		max-width: 100%;
-		aspect-ratio: var(--shape-ratio);
 	}
 
-	.fit p {
+	.fit > p {
 		flex-shrink: 0;
 	}
 
