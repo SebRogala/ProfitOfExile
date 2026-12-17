@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -1131,105 +1130,24 @@ func MarketOverview(cache *lab.Cache, repo *lab.Repository, divineRate *exchange
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
-		type overview struct {
-			AvgTransPrice        float64              `json:"avgTransPrice"`
-			AvgBaseListings      float64              `json:"avgBaseListings"`
-			ActiveGems           int                  `json:"activeGems"`
-			MostVolatileColor    string               `json:"mostVolatileColor"`
-			MostVolatileCV       float64              `json:"mostVolatileCV"`
-			MostStableColor      string               `json:"mostStableColor"`
-			MostStableCV         float64              `json:"mostStableCV"`
-			TemporalMode         string               `json:"temporalMode"`
-			DivineRate           float64              `json:"divineRate"`
-			SellConfidenceSpread map[string]int       `json:"sellConfidenceSpread"`
-			SignalDistribution   map[string]int       `json:"signalDistribution"`
-			Offerings            []lab.OfferingTiming `json:"offerings,omitempty"`
-		}
-
-		resp := overview{
-			SellConfidenceSpread: map[string]int{"SAFE": 0, "FAIR": 0, "RISKY": 0},
-			SignalDistribution:   map[string]int{"STABLE": 0, "UNCERTAIN": 0, "HERD": 0, "DUMPING": 0, "TRAP": 0},
-			TemporalMode:         "none",
-		}
-
+		var resp lab.MarketOverview
 		if cache == nil {
-			if err := json.NewEncoder(w).Encode(resp); err != nil {
-				slog.Error("market overview: encode response", "error", err)
+			resp = lab.BuildMarketOverview(nil, nil, nil, 0, nil)
+		} else {
+			rate := divineRate.Current().Chaos
+			scoped := cache.For(scope)
+			market := scoped.MarketContext()
+			features, _ := scoped.GemFeatures()
+			signals, _ := scoped.GemSignals()
+
+			// Lab offering timing: the stored answer, or the fill shared with every
+			// overlapping request. A stale or partial answer is marked, never
+			// replaced by an error.
+			offerings, stale := lab.ServeOfferingTimings(r.Context(), repo, cache, scope)
+			if stale {
+				w.Header().Set("X-Data-Stale", "1")
 			}
-			return
-		}
-
-		// Divine rate.
-		resp.DivineRate = math.Round(divineRate.Current().Chaos)
-
-		// Temporal mode from MarketContext.
-		if mc := cache.For(scope).MarketContext(); mc != nil {
-			resp.TemporalMode = mc.TemporalMode
-			if resp.TemporalMode == "" {
-				resp.TemporalMode = "none"
-			}
-		}
-
-		// Aggregate from gem features for price/listings/volatile/stable.
-		// The length test is the divisor guard for the averages below, not a
-		// warmth test — this handler has no repository fallback to take.
-		if feats, _ := cache.For(scope).GemFeatures(); len(feats) > 0 {
-			var totalPrice, totalListings float64
-			colorCV := make(map[string][]float64)
-
-			for _, f := range feats {
-				totalPrice += f.Chaos
-				totalListings += float64(f.Listings)
-				if f.GemColor != "" {
-					colorCV[f.GemColor] = append(colorCV[f.GemColor], f.CV)
-				}
-			}
-
-			resp.ActiveGems = len(feats)
-			resp.AvgTransPrice = math.Round(totalPrice / float64(len(feats)))
-			resp.AvgBaseListings = math.Round(totalListings / float64(len(feats)))
-
-			// Most volatile / most stable by avg CV per color.
-			type colorStat struct {
-				color string
-				avgCV float64
-			}
-			var stats []colorStat
-			for color, cvs := range colorCV {
-				sum := 0.0
-				for _, v := range cvs {
-					sum += v
-				}
-				stats = append(stats, colorStat{color, math.Round(sum / float64(len(cvs)))})
-			}
-			sort.Slice(stats, func(i, j int) bool { return stats[i].avgCV > stats[j].avgCV })
-			if len(stats) > 0 {
-				resp.MostVolatileColor = stats[0].color
-				resp.MostVolatileCV = stats[0].avgCV
-				resp.MostStableColor = stats[len(stats)-1].color
-				resp.MostStableCV = stats[len(stats)-1].avgCV
-			}
-		}
-
-		// Sell confidence spread and signal distribution from GemSignals.
-		if signals, _ := cache.For(scope).GemSignals(); len(signals) > 0 {
-			for _, s := range signals {
-				if s.SellConfidence != "" {
-					resp.SellConfidenceSpread[s.SellConfidence]++
-				}
-				if s.Signal != "" {
-					resp.SignalDistribution[s.Signal]++
-				}
-			}
-		}
-
-		// Lab offering timing: the stored answer, or the fill shared with every
-		// overlapping request. A stale or partial answer is marked, never
-		// replaced by an error.
-		offerings, stale := lab.ServeOfferingTimings(r.Context(), repo, cache, scope)
-		resp.Offerings = offerings
-		if stale {
-			w.Header().Set("X-Data-Stale", "1")
+			resp = lab.BuildMarketOverview(features, signals, market, rate, offerings)
 		}
 
 		if err := json.NewEncoder(w).Encode(resp); err != nil {
