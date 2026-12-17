@@ -1,7 +1,7 @@
 /**
- * The app's ONE update check (POE-203).
+ * The app's shared upgrade check (POE-203).
  *
- * Every caller goes through `checkForUpdate()` — the background poll in
+ * The automatic and Settings checks go through `checkForUpdate()` — the background poll in
  * `stores/status.svelte.ts` and both of `SettingsPage.svelte`'s calls — so a
  * beta device cannot be offered one thing by the status bar and another by the
  * Settings button.
@@ -24,11 +24,12 @@
  * While the saved proxy is unusable (POE-360) neither arm is asked: the check
  * throws the blocked reason, so nothing goes out unproxied.
  */
+import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { check, Update } from '@tauri-apps/plugin-updater';
-import { entitlements } from '$lib/stores/entitlements.svelte';
+import { entitlements, registration } from '$lib/stores/entitlements.svelte';
 import { getProxySettings } from '$lib/proxy';
-import { higherUpdate } from './semver';
+import { compareVersions, higherUpdate } from './semver';
 
 /**
  * The rolling beta manifest — a GitHub release tagged `desktop-beta` whose
@@ -64,10 +65,12 @@ async function checkBetaManifest(): Promise<Update | null> {
  * is closed rather than left behind. Failing to close is not worth surfacing:
  * the cost is one leaked handle.
  */
-async function discard(update: Update | null, kept: Update | null): Promise<void> {
+async function discard(update: Update | null, kept: Update | null = null): Promise<void> {
 	if (!update || update === kept) return;
 	await update.close().catch((e) => console.warn('[updater] could not release the unused offer:', e));
 }
+
+export { discard as discardUpdateOffer };
 
 /**
  * The update this device should be offered, or `null` when there is none.
@@ -102,4 +105,38 @@ export async function checkForUpdate(): Promise<Update | null> {
 	await discard(stable, kept);
 	await discard(beta, kept);
 	return kept;
+}
+
+const releasePattern = /^v?(\d+\.\d+\.\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/i;
+
+export function prereleaseBaseVersion(version: string): string | undefined {
+	const parts = releasePattern.exec(version);
+	return parts?.[2] ? parts[1] : undefined;
+}
+
+export function canCheckStableDowngrade(): boolean {
+	return (registration.state === 'registered' || registration.state === 'unregistered')
+		&& entitlements.role === 'user'
+		&& entitlements.channel === 'stable';
+}
+
+export async function checkStableDowngrade(): Promise<Update | null> {
+	if (!canCheckStableDowngrade()) return null;
+	const current = await getVersion();
+	if (!prereleaseBaseVersion(current) || !canCheckStableDowngrade()) return null;
+
+	const proxy = await getProxySettings();
+	if (!canCheckStableDowngrade()) return null;
+	if (proxy.blocked) throw new Error(proxy.blocked);
+	const offer = await check(proxy.updaterProxy
+		? { allowDowngrades: true, proxy: proxy.updaterProxy }
+		: { allowDowngrades: true });
+
+	const offeredVersion = offer && releasePattern.exec(offer.version);
+	if (offer && offeredVersion && !offeredVersion[2]
+		&& compareVersions(offer.version, current) < 0 && canCheckStableDowngrade()) {
+		return offer;
+	}
+	await discard(offer);
+	return null;
 }

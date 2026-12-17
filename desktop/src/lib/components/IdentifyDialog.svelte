@@ -6,7 +6,13 @@
 		applySelfSetRole, entitlements, getEntitlementsResetGeneration, markRegistered,
 		refreshEntitlements, registration,
 	} from '$lib/stores/entitlements.svelte';
+	import {
+		canCheckStableDowngrade, checkStableDowngrade, discardUpdateOffer, prereleaseBaseVersion,
+	} from '$lib/updater/check';
+	import { createSettingsUpdateController } from '$lib/updater/settings-update.svelte';
 	import { getVersion } from '@tauri-apps/api/app';
+	import { relaunch } from '@tauri-apps/plugin-process';
+	import type { Update } from '@tauri-apps/plugin-updater';
 	import Button from './Button.svelte';
 
 	let { open = $bindable(false) } = $props();
@@ -19,16 +25,22 @@
 	let appVersion = $state('');
 	let betaBusy = $state<'enable' | 'disable' | null>(null);
 	let betaMessage = $state<{ text: string; error?: boolean } | null>(null);
+	type StableUpdateController = ReturnType<typeof createSettingsUpdateController>;
+	let stableUpdate = $state.raw<StableUpdateController | null>(null);
+	let installingStable = $state.raw<StableUpdateController | null>(null);
 	let betaRequestId = 0;
 	const dialogId = $props.id();
 	const betaHintId = `${dialogId}-beta-hints`;
+	const stableHintId = `${dialogId}-stable-hints`;
 
 	const registrationPending = $derived(registration.state === 'checking' || registration.state === 'unknown');
 	const registeredRole = $derived(registration.state === 'registered' ? registration.role : '');
 	const canToggleBeta = $derived(registeredRole === 'user' || registeredRole === 'beta');
 	const needsAlias = $derived(registration.state === 'unregistered');
 	const onBetaBuild = $derived(appVersion.includes('-beta.'));
-	const releaseVersion = $derived(appVersion.split('-')[0]);
+	const releaseVersion = $derived(prereleaseBaseVersion(appVersion));
+	const downgradeEligible = $derived(!!releaseVersion && canCheckStableDowngrade());
+	const stableOffer = $derived(downgradeEligible ? stableUpdate : null);
 
 	$effect(() => {
 		if (open) {
@@ -57,8 +69,47 @@
 		};
 	});
 
+	$effect(() => {
+		stableUpdate = null;
+		if (!open || !downgradeEligible) return;
+
+		let active = true;
+		let displayOffer: Update | null = null;
+		void checkStableDowngrade().then((offer) => {
+			if (!offer) return;
+			if (!active || !open || !downgradeEligible) {
+				void discardUpdateOffer(offer);
+				return;
+			}
+			displayOffer = offer;
+			stableUpdate = createSettingsUpdateController(
+				{ updateAvailable: true, updateVersion: offer.version },
+				{ checkForUpdate: recheckStableDowngrade, relaunch }
+			);
+		}).catch(() => {});
+
+		return () => {
+			active = false;
+			void discardUpdateOffer(displayOffer);
+		};
+	});
+
+	async function recheckStableDowngrade(): Promise<Update> {
+		const offer = await checkStableDowngrade();
+		if (!offer) throw new Error('Stable build no longer offered');
+		return offer;
+	}
+
+	async function installStable() {
+		if (!stableOffer || installingStable || betaBusy) return;
+		const controller = stableOffer;
+		installingStable = controller;
+		await controller.installUpdate();
+		if (controller.status === 'error') installingStable = null;
+	}
+
 	async function toggleBeta() {
-		if (betaBusy || !canToggleBeta) return;
+		if (betaBusy || installingStable || !canToggleBeta) return;
 
 		const preRole = registeredRole;
 		const enable = preRole === 'user';
@@ -220,7 +271,7 @@
 						{#if canToggleBeta || needsAlias}
 							<Button
 								type="button"
-								disabled={needsAlias || betaBusy !== null}
+								disabled={needsAlias || betaBusy !== null || installingStable !== null}
 								title={needsAlias ? 'Not registered' : undefined}
 								aria-busy={betaBusy !== null ? 'true' : undefined}
 								aria-describedby={betaHintId}
@@ -236,6 +287,11 @@
 					</div>
 					{#if canToggleBeta || needsAlias}
 						<div id={betaHintId}>
+							{#if stableOffer}
+								<div class="hint">You are on beta build {appVersion}; stable {releaseVersion} replaces it when it ships.</div>
+							{:else if registeredRole === 'user' && releaseVersion}
+								<div class="hint">You are on a beta build; stable {releaseVersion} will replace it. To leave sooner, install stable by hand.</div>
+							{/if}
 							{#if needsAlias}
 								<div class="hint">Register this device to join beta: set an alias below.</div>
 							{:else if registeredRole === 'beta'}
@@ -244,11 +300,40 @@
 									{#if onBetaBuild}This build stays until a newer stable ships; to leave sooner, install stable by hand.{/if}
 								</div>
 							{:else}
-								{#if onBetaBuild}
-									<div class="hint">You are on a beta build; stable {releaseVersion} will replace it. To leave sooner, install stable by hand.</div>
-								{/if}
 								<div class="hint warn">⚠ Beta builds may be unstable. Beta tools show at once, then the app checks for a beta update.</div>
 							{/if}
+						</div>
+					{/if}
+					{#if stableOffer}
+						<div class="downgrade">
+							<div class="beta-row">
+								<span class="label">Latest stable</span>
+								<span class="channel">v{stableOffer.version}</span>
+								<Button
+									type="button"
+									disabled={installingStable !== null || betaBusy !== null}
+									aria-busy={installingStable ? 'true' : undefined}
+									aria-describedby={stableHintId}
+									onclick={installStable}
+								>
+									{installingStable ? 'Installing…' : stableOffer.status === 'error' ? 'Retry' : 'Install stable'}
+								</Button>
+							</div>
+							<div id={stableHintId}>
+								{#if installingStable}
+									<div class="hint" role="status">
+										{installingStable.progress > 0
+											? `Downloading… (${Math.round(installingStable.progress / 1024)}KB). The app restarts when done.`
+											: 'Downloading…'}
+									</div>
+								{:else}
+									{#if stableOffer.status === 'error'}
+										<div class="hint err" role="alert">⚠ Install failed: {stableOffer.error}. You stay on this beta build.</div>
+									{/if}
+									<div class="hint">Optional downgrade: installs this older stable build, then the app restarts.</div>
+									<div class="hint">Settings changed in the beta may be lost or reset to defaults.</div>
+								{/if}
+							</div>
 						</div>
 					{/if}
 					{#if betaMessage}
@@ -363,13 +448,17 @@
 		letter-spacing: 0.5px;
 	}
 
-	.registration {
-		font-size: 12px;
-		color: var(--text-muted);
+	.registration,
+	.downgrade {
 		background: var(--bg);
 		border: 1px solid var(--border);
 		border-radius: 4px;
 		padding: 6px 10px;
+	}
+
+	.registration {
+		font-size: 12px;
+		color: var(--text-muted);
 	}
 	.registration.registered {
 		color: var(--success);
@@ -441,6 +530,10 @@
 
 	.hint.warn {
 		color: var(--warning);
+	}
+
+	.hint.err {
+		color: #ef4444;
 	}
 
 	.message {

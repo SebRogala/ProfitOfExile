@@ -196,6 +196,10 @@ pattern:
   roll. That is harmless (nothing reads the tag's commit) and is written down
   here so nobody "fixes" it later.
 
+Before tagging a beta:
+
+- Bumped `FORMAT_VERSION`, changed a settings field's type, or added an enum variant to a settings field? Say 'do not downgrade' in the release notes.
+
 `tauri.conf.json` sets `bundle.targets` to `["nsis"]` rather than `"all"`.
 This is a hard requirement of the beta channel, not a preference: the WiX/MSI
 bundler runs the version through a `convert_version` step that rejects
@@ -231,6 +235,12 @@ Every device can use the Temple of Atzoatl tools. Registered devices can
 switch between `user` and `beta` through `POST /api/device/beta`.
 The `editor` and `admin` roles include beta access and remain operator-managed
 through `promote`.
+
+Identify Device offers **Install stable** when a prerelease runs on the stable
+channel with a confirmed `user` role and the latest stable release is older.
+The player chooses when to install it, and the app restarts after installation.
+Settings changed in the beta may be lost or reset to defaults. Background and
+Settings update checks only offer upgrades.
 
 ```
 docker exec <server-container> /promote list
