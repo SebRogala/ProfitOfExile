@@ -312,6 +312,10 @@
 		width: 100%;
 	}
 
+	.fit {
+		min-height: min-content;
+	}
+
 	.fit .stage {
 		display: flex;
 		align-items: center;
