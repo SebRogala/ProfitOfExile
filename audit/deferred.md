@@ -34,3 +34,25 @@
 - **Recommendation:** Retain the combined scenario under WI-3 step 1. Revisit the single-behavior test rule only if the approved plan changes.
 - **Reason:** not-reproduced-below-floor
 - **Evidence:** Observed (read): the test at :639-690 combines the background poll and Settings entry points, but the bound brief WI-3 step 1 mandates 'one `keep:critical` integration scenario' for AC-6 covering both. The finding itself says 'Deferred: WI-3 step 1 explicitly requires one combined integration scenario' and recommends retaining it. The plan requires the combination, so it is not a defect. Severity unchanged (low).
+- **Reconfirmation:** Observed (read at HEAD 9468aaf4; nothing executed): The combined scenario at SettingsPage.effect.svelte.test.ts:639 is mandated by WI-3 step 1 (one keep:critical integration scenario for AC-6), and the finding itself defers it. It is not a defect. Severity unchanged; the brief gives no severity criteria.
+
+## POE-548 WI-3 — F-3 (medium) `desktop/src/lib/components/IdentifyDialog.svelte:325`
+
+- **Original finding:** Inferred (AC-5, AC-8): Retry reuses the same controller (lines 103–108, 319). After a download fails following progress, the controller retains that byte count and resets it only on a Started event with a truthy content length or on Finished (settings-update.svelte.ts:82–109). The dialog immediately shows the previous attempt's bytes while the recheck is pending, and a response without a content length accumulates on that count. The retry fixture rejects without emitting progress (IdentifyDialog.effect.svelte.test.ts:434–454), so it would miss either error.
+- **Recommendation:** Reset progress at the start of each install attempt through the shared controller. Keep the dialog on the zero-byte copy until the current attempt receives bytes.
+- **Reason:** not-reproduced-below-floor
+- **Evidence:** Observed (read at HEAD 9468aaf4; nothing executed): installStable (IdentifyDialog.svelte:~108-116) builds a fresh controller via stableInstallController when `stableOffer.status === 'error'`, so a retry starts with progress 0 from createSettingsUpdateController (settings-update.svelte.ts:57). No stale byte count carries over on Retry. Severity unchanged; the brief gives no severity criteria.
+
+## POE-548 WI-3 — F-4 (low) `desktop/src/lib/components/IdentifyDialog.effect.svelte.test.ts:425`
+
+- **Original finding:** Inferred (AC-7): The blocked-proxy case waits for the manual hint, which appears before the proxy decision whenever the offer is absent (IdentifyDialog.svelte:74–89, 289–294). It never waits for the native proxy lookup or for its result to settle. Removing the proxy block at updater/check.ts:130 can leave this assertion green if it runs before the manifest call.
+- **Recommendation:** Make the test settle the proxy decision before checking that the manifest was untouched and the manual hint remains. Pin the blocked return contract in the direct test from F-2.
+- **Reason:** not-reproduced-below-floor
+- **Evidence:** Observed (read at HEAD 9468aaf4; nothing executed): The blocked-proxy test (IdentifyDialog.effect.svelte.test.ts:474-487) waits for the get_proxy_settings invoke, awaits its result, flushes a macrotask, then asserts check was not called. The proxy decision is settled before the assertion. Severity unchanged; the brief gives no severity criteria.
+
+## POE-548 WI-3 — F-8 (low) `desktop/src/lib/components/IdentifyDialog.svelte:63`
+
+- **Original finding:** Observed: the dialog reads getVersion at lines 63–65, then a display check reads it again at updater/check.ts:123–126. Both reads ask the native API for the same running build. Inferred: the duplicate read adds a second failure point for a display offer and no additional version safety during the same process lifetime.
+- **Recommendation:** Reuse the already read running version on the display path if the API can retain a self-contained no-argument check for other callers. Defer this simplification if sharing would add a second eligibility path.
+- **Reason:** not-reproduced-below-floor
+- **Evidence:** Observed (read at HEAD 9468aaf4; nothing executed): checkStableDowngrade now takes `runningVersion?` (updater/check.ts:~124-126: `runningVersion ?? await getVersion()`) and the dialog passes appVersion (IdentifyDialog.svelte:~76), so the display path reads the version once. Severity unchanged; the brief gives no severity criteria.
