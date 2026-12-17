@@ -54,8 +54,9 @@ func TestCache_Miss(t *testing.T) {
 func TestCache_WarmDerivesTradePriceFromNormalizedListings(t *testing.T) {
 	c := NewTradeCache(10, league.Historical("Test"))
 	c.Warm([]TradeLookupResult{{
-		Gem:     "Arc",
-		Variant: "20/20",
+		Gem:         "Arc",
+		Variant:     "20/20",
+		DivinePrice: 200,
 		Listings: []TradeListingDetail{
 			{Price: 1, Currency: "divine", ChaosPrice: 200},
 			{Price: 50, Currency: "chaos", ChaosPrice: 50},
@@ -98,9 +99,10 @@ func TestCache_SetDerivesTradePriceFromNormalizedListings(t *testing.T) {
 			c := NewTradeCache(10, league.Historical("Test"))
 			key := CacheKey("Arc", "20/20")
 			c.Set(key, &TradeLookupResult{
-				Gem:        "Arc",
-				Variant:    "20/20",
-				MedianTop3: tc.medianTop3,
+				Gem:         "Arc",
+				Variant:     "20/20",
+				DivinePrice: 200,
+				MedianTop3:  tc.medianTop3,
 				Listings: []TradeListingDetail{
 					{Price: 1, Currency: "divine", ChaosPrice: 200},
 					{Price: 50, Currency: "chaos", ChaosPrice: 50},
@@ -115,6 +117,102 @@ func TestCache_SetDerivesTradePriceFromNormalizedListings(t *testing.T) {
 			}
 			if got.MedianTop3 != 50 {
 				t.Errorf("cached MedianTop3 = %v, want 50", got.MedianTop3)
+			}
+		})
+	}
+}
+
+func TestKeepRegression_CacheExcludesUnconvertiblePrices(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		listings        []TradeListingDetail
+		warm            bool
+		incomingOutlier bool
+		divineRate      float64
+		median          float64
+		outlier         bool
+	}{
+		{
+			name: "insert ignores legacy native amounts",
+			listings: []TradeListingDetail{
+				{Price: 2, Currency: "exalted", ChaosPrice: 2},
+				{Price: 1, Currency: "divine", ChaosPrice: 1},
+				{Price: 50, Currency: "chaos", ChaosPrice: 50},
+				{Price: 60, Currency: "chaos", ChaosPrice: 60},
+			},
+			median: 55,
+		},
+		{
+			name: "warm discards an outlier flag from an unconvertible listing",
+			listings: []TradeListingDetail{
+				{Price: 40, Currency: "exalted", ChaosPrice: 0},
+				{Price: 50, Currency: "chaos", ChaosPrice: 50},
+				{Price: 60, Currency: "chaos", ChaosPrice: 60},
+			},
+			warm:            true,
+			incomingOutlier: true,
+			median:          55,
+		},
+		{
+			name:     "insert detects a genuine outlier",
+			listings: chaosListings(2, 50, 60),
+			median:   50,
+			outlier:  true,
+		},
+		{
+			name: "insert includes divine at the recorded rate",
+			listings: []TradeListingDetail{
+				{Price: 1, Currency: "divine", ChaosPrice: 200},
+				{Price: 240, Currency: "chaos", ChaosPrice: 240},
+				{Price: 260, Currency: "chaos", ChaosPrice: 260},
+			},
+			divineRate: 200,
+			median:     240,
+		},
+		{
+			name: "warm clears prices and outlier when none convert",
+			listings: []TradeListingDetail{
+				{Price: 1, Currency: "divine", ChaosPrice: 1},
+			},
+			warm:            true,
+			incomingOutlier: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := NewTradeCache(10, league.Historical("Test"))
+			lookup := TradeLookupResult{
+				Gem:         "Arc",
+				Variant:     "20/20",
+				DivinePrice: tc.divineRate,
+				Listings:    tc.listings,
+				Signals: TradeSignals{
+					SellerConcentration: "THIN",
+					CheapestStaleness:   "STALE",
+					UniqueAccounts:      len(tc.listings),
+					TopSellerListings:   1,
+					PriceOutlier:        tc.incomingOutlier,
+				},
+			}
+			key := CacheKey(lookup.Gem, lookup.Variant)
+			wantSignals := lookup.Signals
+			wantSignals.PriceOutlier = tc.outlier
+			if tc.warm {
+				cache.Warm([]TradeLookupResult{lookup})
+			} else {
+				cache.Set(key, &lookup)
+			}
+			got, ok := cache.Get(key)
+			if !ok {
+				t.Fatal("expected cached lookup")
+			}
+			if got.MedianTop3 != tc.median {
+				t.Errorf("cached MedianTop3 = %v, want %v", got.MedianTop3, tc.median)
+			}
+			if got.Signals != wantSignals {
+				t.Errorf("cached signals = %+v, want %+v", got.Signals, wantSignals)
+			}
+			if lookup.MedianTop3 != 0 || lookup.Signals.PriceOutlier != tc.incomingOutlier {
+				t.Errorf("cache changed input median or outlier: median = %v, outlier = %t", lookup.MedianTop3, lookup.Signals.PriceOutlier)
 			}
 		})
 	}

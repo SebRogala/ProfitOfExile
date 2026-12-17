@@ -3,6 +3,7 @@ package trade
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -83,6 +84,150 @@ func TestBuildResult_MedianTop10Unchanged(t *testing.T) {
 			result := BuildResult("Arc", "20/20", "Test", SearchResponse{}, vector.Listings, SellerCounts{}, vector.DivineRate)
 			if result.MedianTop10 != vector.MedianTop10 {
 				t.Errorf("MedianTop10 = %v, want %v", result.MedianTop10, vector.MedianTop10)
+			}
+		})
+	}
+}
+
+func TestKeepRegression_BuildResultExcludesUnconvertiblePrices(t *testing.T) {
+	now := time.Now()
+	fresh := now.Add(-time.Minute)
+	stale := now.Add(-12 * time.Hour)
+	type prices struct {
+		floor, ceiling, spread, medianTop3, medianTop10 float64
+	}
+	for _, tc := range []struct {
+		name        string
+		listings    []TradeListingDetail
+		divineRate  float64
+		order       []int
+		chaosPrices []float64
+		prices      prices
+		staleness   string
+		outlier     bool
+		topSeller   int
+	}{
+		{
+			name: "divine without a rate",
+			listings: []TradeListingDetail{
+				{Price: 1, Currency: "divine", IndexedAt: stale},
+				{Price: 1, Currency: "divine", IndexedAt: stale},
+				{Price: 1.2, Currency: "divine", IndexedAt: stale},
+				{Price: 180, Currency: "chaos", IndexedAt: fresh},
+				{Price: 190, Currency: "chaos", IndexedAt: fresh},
+			},
+			order:       []int{0, 1, 2, 3, 4},
+			chaosPrices: []float64{0, 0, 0, 180, 190},
+			prices:      prices{180, 190, 10, 185, 185},
+			staleness:   "STALE",
+			topSeller:   2,
+		},
+		{
+			name: "exalted with a positive divine rate",
+			listings: []TradeListingDetail{
+				{Price: 2, Currency: "exalted", IndexedAt: stale},
+				{Price: 50, Currency: "chaos", IndexedAt: fresh},
+			},
+			divineRate:  200,
+			order:       []int{0, 1},
+			chaosPrices: []float64{0, 50},
+			prices:      prices{50, 50, 0, 50, 50},
+			staleness:   "STALE",
+		},
+		{
+			name: "only one convertible price",
+			listings: []TradeListingDetail{
+				{Price: 10, Currency: "chaos", IndexedAt: fresh},
+				{Price: 5, Currency: "exalted", IndexedAt: fresh},
+				{Price: 1, Currency: "divine", IndexedAt: stale},
+			},
+			order:       []int{2, 1, 0},
+			chaosPrices: []float64{0, 0, 10},
+			prices:      prices{10, 10, 0, 10, 10},
+			staleness:   "STALE",
+		},
+		{
+			name: "divine with a rate joins the median",
+			listings: []TradeListingDetail{
+				{Price: 1, Currency: "divine", IndexedAt: fresh},
+				{Price: 240, Currency: "chaos", IndexedAt: fresh},
+				{Price: 260, Currency: "chaos", IndexedAt: fresh},
+				{Price: 400, Currency: "chaos", IndexedAt: fresh},
+			},
+			divineRate:  200,
+			order:       []int{0, 1, 2, 3},
+			chaosPrices: []float64{200, 240, 260, 400},
+			prices:      prices{200, 400, 200, 240, 250},
+			staleness:   "FRESH",
+		},
+		{
+			name: "all prices unconvertible",
+			listings: []TradeListingDetail{
+				{Price: 20, Currency: "exalted", IndexedAt: stale},
+				{Price: 1, Currency: "divine", IndexedAt: fresh},
+				{Price: 25, Currency: "exalted", IndexedAt: stale},
+			},
+			order:       []int{1, 0, 2},
+			chaosPrices: []float64{0, 0, 0},
+			staleness:   "FRESH",
+		},
+		{
+			name: "exalted is excluded from the outlier signal",
+			listings: []TradeListingDetail{
+				{Price: 2, Currency: "exalted", IndexedAt: fresh},
+				{Price: 50, Currency: "chaos", IndexedAt: fresh},
+				{Price: 60, Currency: "chaos", IndexedAt: fresh},
+			},
+			order:       []int{0, 1, 2},
+			chaosPrices: []float64{0, 50, 60},
+			prices:      prices{50, 60, 10, 55, 55},
+			staleness:   "FRESH",
+		},
+		{
+			name:        "low chaos price remains an outlier",
+			listings:    chaosListings(2, 50, 60),
+			order:       []int{0, 1, 2},
+			chaosPrices: []float64{2, 50, 60},
+			prices:      prices{2, 60, 58, 50, 50},
+			staleness:   "STALE",
+			outlier:     true,
+		},
+		{
+			name:        "zero chaos price is convertible",
+			listings:    chaosListings(0, 50, 60),
+			order:       []int{0, 1, 2},
+			chaosPrices: []float64{0, 50, 60},
+			prices:      prices{0, 60, 60, 50, 50},
+			staleness:   "STALE",
+			outlier:     true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sellers := SellerCounts{Unique: len(tc.listings) - max(0, tc.topSeller-1), TopListings: max(1, tc.topSeller)}
+			result := BuildResult("Arc", "20/20", "Test", SearchResponse{Total: 42}, slices.Clone(tc.listings), sellers, tc.divineRate)
+			got := prices{result.PriceFloor, result.PriceCeiling, result.PriceSpread, result.MedianTop3, result.MedianTop10}
+			if got != tc.prices {
+				t.Errorf("price aggregates = %+v, want %+v", got, tc.prices)
+			}
+			wantSignals := TradeSignals{
+				SellerConcentration: "THIN",
+				CheapestStaleness:   tc.staleness,
+				PriceOutlier:        tc.outlier,
+				UniqueAccounts:      sellers.Unique,
+				TopSellerListings:   sellers.TopListings,
+			}
+			if result.Signals != wantSignals {
+				t.Errorf("signals = %+v, want %+v", result.Signals, wantSignals)
+			}
+			if result.Total != 42 || len(result.Listings) != len(tc.order) {
+				t.Fatalf("total = %d, fetched = %d, want 42 and %d", result.Total, len(result.Listings), len(tc.order))
+			}
+			for i, source := range tc.order {
+				want := tc.listings[source]
+				want.ChaosPrice = tc.chaosPrices[i]
+				if got := result.Listings[i]; got != want {
+					t.Errorf("listing %d = %+v, want %+v", i, got, want)
+				}
 			}
 		})
 	}
