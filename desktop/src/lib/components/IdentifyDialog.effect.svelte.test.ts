@@ -143,12 +143,12 @@ describe('Identify Device beta access', () => {
 		expect(entitlements.channel).toBe('beta');
 		expect(document.body.textContent).toContain('Beta tools fixture');
 		expect(requests('me')).toHaveLength(1);
-		expect(check.mock.calls).toEqual([[]]);
+		expect(vi.mocked(check).mock.calls).toEqual([[]]);
 		const nativeCalls = vi.mocked(invoke).mock.calls;
 		const betaCheck = nativeCalls.findIndex(([command]) => command === 'check_update_from_endpoint');
 		expect(nativeCalls[betaCheck]).toEqual(['check_update_from_endpoint', { endpoint: BETA_MANIFEST_URL }]);
 		const postedAt = fetchAtBoundary.mock.invocationCallOrder[1];
-		expect(check.mock.invocationCallOrder[0]).toBeGreaterThan(postedAt);
+		expect(vi.mocked(check).mock.invocationCallOrder[0]).toBeGreaterThan(postedAt);
 		expect(vi.mocked(invoke).mock.invocationCallOrder[betaCheck]).toBeGreaterThan(postedAt);
 
 		requireButton('Disable beta').click();
