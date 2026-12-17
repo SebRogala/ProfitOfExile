@@ -31,7 +31,7 @@ const DIAMOND: DiamondView = {
 	bottomIcon: [-1, 1]
 };
 
-function body(over: Partial<Props>): string {
+function body(over: Partial<Props> & { doorReason?: string | null }): string {
 	const props: Props = {
 		diamond: DIAMOND,
 		reading: null,
@@ -84,5 +84,31 @@ describe('TempleDoorDiamond', () => {
 		const html = body({ reading: null });
 		expect(html).toContain('<svg');
 		expect(html).not.toContain('class="status');
+	});
+
+	it('keep:happy shows the supplied reason only for drawable advice that opens no door', () => {
+		const doorReason = 'Every closed corridor leads back into this room’s cluster.';
+		const cases = [
+			{ label: 'empty move', props: { doorReason }, reasons: [doorReason] },
+			{
+				label: 'empty move with a convenience door',
+				props: { doorReason, secondary: 'C1-C2' },
+				reasons: [doorReason]
+			},
+			{ label: 'opening move', props: { doorReason, suggested: ['C1-C2'] }, reasons: [] },
+			{ label: 'absent reason', props: { doorReason: null }, reasons: [] },
+			{ label: 'first read', props: { doorReason, diamond: null }, reasons: [] }
+		] satisfies { label: string; props: Parameters<typeof body>[0]; reasons: string[] }[];
+
+		for (const { label, props, reasons } of cases) {
+			const html = drawn(body({ warning: 'low-confidence read', reading: 'reading…', ...props }));
+			const reasonEntries = [...html.matchAll(/<p class="reason(?: [^"]*)?">([^<]*)<\/p>/g)];
+			expect(reasonEntries.map((entry) => entry[1]), label).toEqual(reasons);
+			if (reasons.length > 0) {
+				expect(html, label).toMatch(
+					/class="room\b[\s\S]*class="stage\b[\s\S]*<\/svg>\s*<\/div>\s*<p class="reason\b[\s\S]*<p class="warn\b[\s\S]*<p class="status\b/
+				);
+			}
+		}
 	});
 });
