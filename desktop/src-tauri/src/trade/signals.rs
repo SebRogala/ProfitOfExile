@@ -1,5 +1,6 @@
-use chrono::Utc;
+use chrono::{Duration, Utc};
 
+use super::policy::{TradePolicy, POLICY};
 use super::types::{CheapestStaleness, SellerConcentration, SellerCounts, TradeListingDetail, TradeLookupResult, TradeSignals};
 use super::url::trade_search_url;
 
@@ -73,17 +74,25 @@ pub fn build_result(
 }
 
 /// Read the seller spread of a listing sample.
-/// Mirrors Go's ClassifySellerConcentration in types.go, which owns the rule.
-fn classify_seller_concentration(listing_count: i32, sellers: SellerCounts) -> SellerConcentration {
+/// Uses the thresholds shared with Go's ClassifySellerConcentration.
+pub(super) fn classify_seller_concentration(
+    policy: &TradePolicy,
+    listing_count: i32,
+    sellers: SellerCounts,
+) -> SellerConcentration {
     let mut top = sellers.top_listings;
     if sellers.unique > 0 {
         top = top.max((listing_count + sellers.unique - 1) / sellers.unique);
     }
-    if top >= 2 && 2 * top > listing_count {
+    let share = &policy.monopoly_share;
+    if top >= policy.monopoly_min_top_listings
+        && i64::from(top) * i64::from(share.denominator)
+            > i64::from(listing_count) * i64::from(share.numerator)
+    {
         SellerConcentration::Monopoly
-    } else if sellers.unique >= 8 {
+    } else if sellers.unique >= policy.normal_min_sellers {
         SellerConcentration::Normal
-    } else if sellers.unique >= 5 {
+    } else if sellers.unique >= policy.concentrated_min_sellers {
         SellerConcentration::Concentrated
     } else {
         SellerConcentration::Thin
@@ -102,16 +111,19 @@ fn compute_signals_with_prices(
         return TradeSignals::default();
     }
 
-    let concentration = classify_seller_concentration(listings.len() as i32, sellers);
+    let concentration = classify_seller_concentration(&POLICY, listings.len() as i32, sellers);
 
     let age = Utc::now() - listings[0].indexed_at;
-    let staleness = match age.num_hours() {
-        h if h < 1 => CheapestStaleness::Fresh,
-        h if h < 6 => CheapestStaleness::Aging,
-        _ => CheapestStaleness::Stale,
+    let staleness = if age < Duration::hours(i64::from(POLICY.fresh_below_hours)) {
+        CheapestStaleness::Fresh
+    } else if age < Duration::hours(i64::from(POLICY.aging_below_hours)) {
+        CheapestStaleness::Aging
+    } else {
+        CheapestStaleness::Stale
     };
 
-    let outlier = !chaos.is_empty() && floor_chaos_price(chaos) < median_chaos_price(chaos) * 0.5;
+    let outlier = !chaos.is_empty()
+        && floor_chaos_price(chaos) < median_chaos_price(chaos) * POLICY.outlier_median_factor;
 
     TradeSignals {
         seller_concentration: concentration,

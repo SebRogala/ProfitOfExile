@@ -82,7 +82,7 @@ type TradeListingDetail struct {
 type TradeSignals struct {
 	SellerConcentration string `json:"sellerConcentration"` // NORMAL, CONCENTRATED, THIN, MONOPOLY
 	CheapestStaleness   string `json:"cheapestStaleness"`   // FRESH, AGING, STALE
-	PriceOutlier        bool   `json:"priceOutlier"`        // cheapest < 50% of median top 10
+	PriceOutlier        bool   `json:"priceOutlier"`        // cheapest falls below the policy's fraction of the median
 	UniqueAccounts      int    `json:"uniqueAccounts"`      // distinct sellers in top 10
 	TopSellerListings   int    `json:"topSellerListings"`   // listings of the busiest seller in top 10; 0 = not recorded
 }
@@ -96,12 +96,15 @@ type SellerCounts struct {
 }
 
 // ClassifySellerConcentration reads the seller spread of a listing sample.
-// MONOPOLY: one seller holds more than half of the listings, and at least two.
-// Otherwise by distinct sellers: NORMAL (8+), CONCENTRATED (5-7), THIN (<5).
+// policy.json sets the monopoly and distinct-seller thresholds.
 // An unrecorded TopListings is replaced by the fewest listings the busiest of
 // Unique sellers can hold, ceil(listings/Unique), so one seller with several
 // listings still reads as MONOPOLY.
 func ClassifySellerConcentration(listingCount int, sellers SellerCounts) string {
+	return classifySellerConcentration(policy, listingCount, sellers)
+}
+
+func classifySellerConcentration(p tradePolicy, listingCount int, sellers SellerCounts) string {
 	if listingCount == 0 {
 		return "NORMAL"
 	}
@@ -110,11 +113,12 @@ func ClassifySellerConcentration(listingCount int, sellers SellerCounts) string 
 		top = max(top, (listingCount+sellers.Unique-1)/sellers.Unique)
 	}
 	switch {
-	case top >= 2 && 2*top > listingCount:
+	case top >= int(p.MonopolyMinTopListings) &&
+		int64(top)*int64(p.MonopolyShare.Denominator) > int64(listingCount)*int64(p.MonopolyShare.Numerator):
 		return "MONOPOLY"
-	case sellers.Unique >= 8:
+	case sellers.Unique >= int(p.NormalMinSellers):
 		return "NORMAL"
-	case sellers.Unique >= 5:
+	case sellers.Unique >= int(p.ConcentratedMinSellers):
 		return "CONCENTRATED"
 	default:
 		return "THIN"
@@ -173,9 +177,9 @@ func computeListingSignals(listings []TradeListingDetail, sellers SellerCounts) 
 	age := time.Since(listings[0].IndexedAt)
 	var staleness string
 	switch {
-	case age < time.Hour:
+	case age < time.Duration(policy.FreshBelowHours)*time.Hour:
 		staleness = "FRESH"
-	case age < 6*time.Hour:
+	case age < time.Duration(policy.AgingBelowHours)*time.Hour:
 		staleness = "AGING"
 	default:
 		staleness = "STALE"
@@ -254,7 +258,7 @@ func BuildResult(gem, variant, league string, sr SearchResponse, listings []Trad
 }
 
 func priceOutlier(cheapest, median float64) bool {
-	return cheapest < median*0.5
+	return cheapest < median*policy.OutlierMedianFactor
 }
 
 func medianTop3ChaosPrice(sortedPrices []float64) float64 {

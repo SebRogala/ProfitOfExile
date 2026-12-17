@@ -9,10 +9,8 @@ import (
 
 // ListingsInMarket keeps the listings that belong to the key's market.
 //
-// The rule mirrors buildSearchQuery's market definition (client.go): the
-// corruption state must match, the level is pinned only at 20 and above, and
-// the quality only at exactly 20. A change to the search's market must change
-// this filter too (accepted coupling; POE-295 owner question Q6).
+// The corruption state must match, and level and quality use the policy.json
+// predicates shared with buildSearchQuery (POE-295 owner question Q6).
 func ListingsInMarket(key resolve.Key, listings []TradeListingDetail) []TradeListingDetail {
 	level, quality := levelQuality(key.Variant)
 	kept := make([]TradeListingDetail, 0, len(listings))
@@ -20,10 +18,10 @@ func ListingsInMarket(key resolve.Key, listings []TradeListingDetail) []TradeLis
 		if l.Corrupted != key.Corrupted {
 			continue
 		}
-		if level >= 20 && l.GemLevel != level {
+		if policy.pinsLevel(level) && l.GemLevel != level {
 			continue
 		}
-		if quality == 20 && l.GemQuality != 20 {
+		if policy.pinsQuality(quality) && l.GemQuality != quality {
 			continue
 		}
 		kept = append(kept, l)

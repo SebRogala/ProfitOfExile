@@ -1,0 +1,29 @@
+{
+  "normalMinSellers": 8,
+  "concentratedMinSellers": 5,
+  "monopolyMinTopListings": 2,
+  "monopolyShare": {"numerator": 1, "denominator": 2},
+  "freshBelowHours": 1,
+  "agingBelowHours": 6,
+  "outlierMedianFactor": 0.5,
+  "levelPinnedFrom": 20,
+  "qualityPinnedAt": 20,
+  "diacriticFolds": [
+    ["ö", "o"],
+    ["ä", "a"],
+    ["ü", "u"],
+    ["é", "e"],
+    ["è", "e"],
+    ["ê", "e"],
+    ["á", "a"],
+    ["à", "a"],
+    ["â", "a"],
+    ["í", "i"],
+    ["ó", "o"],
+    ["ú", "u"],
+    ["Ö", "O"],
+    ["Ä", "A"],
+    ["Ü", "U"],
+    ["É", "E"]
+  ]
+}

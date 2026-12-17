@@ -308,38 +308,22 @@ func parseVariant(variant string) (int, int) {
 //
 //	misc_filters:
 //	  gem_level    — {min, max} for exact level match
-//	  quality      — {min, max} for exactly 20% quality when requested
+//	  quality      — {min, max} for the exact quality pinned by policy.json
 //	  corrupted    — "false" excludes corrupted gems
 //
 //	type_filters:
 //	  category     — "gem" restricts to skill/support gems only
 //
-// stripDiacritics replaces accented characters with ASCII equivalents.
-// GGG trade API returns 0 results for "Maelström" but 35 for "Maelstrom".
-var diacriticReplacer = strings.NewReplacer(
-	"ö", "o", "ä", "a", "ü", "u", "é", "e", "è", "e", "ê", "e",
-	"á", "a", "à", "a", "â", "a", "í", "i", "ó", "o", "ú", "u",
-	"Ö", "O", "Ä", "A", "Ü", "U", "É", "E",
-)
-
-func stripDiacritics(s string) string { return diacriticReplacer.Replace(s) }
-
 func buildSearchQuery(gem string, gemLevel, gemQuality int) ([]byte, error) {
 	miscFilters := map[string]interface{}{
 		"corrupted": map[string]interface{}{"option": "false"},
 	}
-	// Level 20 = exact filter (meaningful breakpoint — 20/20 gems are a distinct market).
-	// Level 1 = no filter (a buyer looking for a cheap gem doesn't care if it's lvl 1 or 19).
-	if gemLevel >= 20 {
+	if policy.pinsLevel(gemLevel) {
 		miscFilters["gem_level"] = map[string]interface{}{"min": gemLevel, "max": gemLevel}
 	}
-	// Quality 20 = exact 20% filter. Quality 0 = no quality filter (the gem
-	// competes in the full market for that level, regardless of quality — a
-	// buyer searching for level 20 Kinetic Blast doesn't filter by quality).
-	if gemQuality == 20 {
-		miscFilters["quality"] = map[string]interface{}{"min": 20, "max": 20}
+	if policy.pinsQuality(gemQuality) {
+		miscFilters["quality"] = map[string]interface{}{"min": gemQuality, "max": gemQuality}
 	}
-	// quality 0 or unspecified: no filter applied
 	return marshalGemSearchQuery(gem, miscFilters)
 }
 

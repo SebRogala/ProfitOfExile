@@ -122,18 +122,29 @@ variants. Dedication compare reads the row's variant, including its trailing
 `c`, from the shared cache. It attaches a result only when it has listings and
 every listing is corrupted. This guard checks listing flags supplied by clients.
 
+### Shared gem trade policy
+
+**Current behavior.** [The canonical policy](../internal/trade/policy.json)
+defines seller concentration, staleness, price outliers, normal market pins and
+diacritic folding. Go embeds the source. Rust embeds the generated desktop copy.
+After editing the source, regenerate the copy from the repository root and commit both files.
+
+```sh
+cp internal/trade/policy.json desktop/src-tauri/trade-policy.json
+```
+
+Rebuild both binaries after an update. The Go development watchers only track Go files.
+
 ### Seller concentration
 
-**Current behavior (2026-11-29):** Go `trade.ClassifySellerConcentration` owns the
-rule; Rust `trade::signals` mirrors it, and both read the expected outcomes from
-`internal/trade/testdata/trade-signal-vectors.json`. Each lookup counts sellers
+Each lookup counts sellers
 over its fetched sample, the cheapest ten listings at most, never the whole book:
 `uniqueAccounts` (distinct sellers) and `topSellerListings` (listings of the busiest
 seller). Seller names are counted at fetch and never kept; the Go fetch skips a
 null or priceless entry.
 
-- `MONOPOLY`: the busiest seller holds more than half of the sample and at least two listings.
-- Otherwise `NORMAL` (8+ sellers), `CONCENTRATED` (5–7) or `THIN` (fewer than 5).
+Apply the policy's `MONOPOLY` rule first. Otherwise, classify the distinct seller count
+as `NORMAL`, `CONCENTRATED` or `THIN` using the policy thresholds.
 
 Stored rows record no `topSellerListings`, so database-warmed results and desktop
 builds that predate it use the fewest listings the busiest seller can hold,

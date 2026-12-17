@@ -1,3 +1,5 @@
+use super::policy::POLICY;
+
 #[cfg(test)]
 fn build_search_query(gem: &str, variant: &str) -> serde_json::Value {
     build_search_query_with_mode(gem, variant, false)
@@ -16,7 +18,7 @@ fn build_search_query(gem: &str, variant: &str) -> serde_json::Value {
 ///   markets: a minimum would price the cheaper pool off the dearer one's listings.
 /// - Uses `gem.activegem` category (skills only, no supports)
 pub fn build_search_query_with_mode(gem: &str, variant: &str, dedication: bool) -> serde_json::Value {
-    let gem = strip_diacritics(gem);
+    let gem = POLICY.fold_name(gem);
     let (gem_level, gem_quality) = parse_variant(variant);
 
     let misc_filters = if dedication {
@@ -30,13 +32,11 @@ pub fn build_search_query_with_mode(gem: &str, variant: &str, dedication: bool) 
             "corrupted": {"option": "false"}
         });
 
-        // Level 20+ = exact filter (20/20 is a distinct market from 1/0)
-        if gem_level >= 20 {
+        if gem_level >= POLICY.level_pinned_from {
             filters["gem_level"] = serde_json::json!({"min": gem_level, "max": gem_level});
         }
-        // Quality 20 = exact 20%. Quality 0 = no filter (competes in full market).
-        if gem_quality == 20 {
-            filters["quality"] = serde_json::json!({"min": 20, "max": 20});
+        if gem_quality == POLICY.quality_pinned_at {
+            filters["quality"] = serde_json::json!({"min": gem_quality, "max": gem_quality});
         }
         filters
     };
@@ -81,16 +81,6 @@ pub fn build_search_query_with_mode(gem: &str, variant: &str, dedication: bool) 
         "query": query_inner,
         "sort": {"price": "asc"}
     })
-}
-
-/// Mirrors Go's `stripDiacritics` table (internal/trade/client.go), pinned by internal/trade/testdata/gem-name-fold-vectors.json.
-fn strip_diacritics(s: &str) -> String {
-    s.chars().map(|c| match c {
-        'ö' => 'o', 'ä' => 'a', 'ü' => 'u', 'é' => 'e', 'è' => 'e', 'ê' => 'e',
-        'á' => 'a', 'à' => 'a', 'â' => 'a', 'í' => 'i', 'ó' => 'o', 'ú' => 'u',
-        'Ö' => 'O', 'Ä' => 'A', 'Ü' => 'U', 'É' => 'E',
-        other => other,
-    }).collect()
 }
 
 /// Parse variant "20/20" → (level, quality). "20" → (20, 0).

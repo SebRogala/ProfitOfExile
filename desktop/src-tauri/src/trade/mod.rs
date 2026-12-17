@@ -1,5 +1,6 @@
 pub mod client;
 pub mod commands;
+mod policy;
 #[cfg(test)] mod policy_tests;
 pub mod query;
 pub mod rate_limiter;
