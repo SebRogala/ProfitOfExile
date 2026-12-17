@@ -1882,33 +1882,25 @@ mod tests {
         );
     }
 
-    /// A board where the chain's answer is *do not spend a second key*, and the
-    /// conditional pass must say so by saying nothing.
+    /// D1 already reaches the Entrance through E1, so RU evaluates each opening.
+    /// D2 is ordinary, and every other closed neighbour is a saturated tier-1
+    /// upgrade room. Opening toward one of those rooms dilutes its guaranteed pick.
     ///
-    /// Every neighbour of D1 but the Entrance is a saturated tier-1 upgrade
-    /// room, so opening any of those corridors dilutes a certainty into a
-    /// lottery and RU vetoes it. D1-E1 is the one RU-safe corridor.
-    ///
-    /// [`DoorKey`] puts `ru_ok` above `opens`, so the un-vetoed SINGLETON
-    /// outranks every vetoed pair — with one key in hand and with two. That is
-    /// the shape a conditional pass ranking only PAIRS gets wrong: it would
-    /// re-rank exactly the vetoed pairs, find a winner among them because they
-    /// are all that is left, and publish the partner of a set the chain had
-    /// already declined. Both tests below measured that answer (`C0-D1`) before
-    /// the singleton joined the ranking.
+    /// [`DoorKey`] ranks the RU-safe D1–D2 singleton above every pair containing it.
+    /// Ranking pairs alone would publish a second door from a vetoed pair.
     fn ru_saturated_board() -> BoardState {
         board(
             &[
                 (C0, "upgrade", 1),
                 (C1, "upgrade", 1),
                 (D0, "upgrade", 1),
-                (D2, "upgrade", 1),
+                (D2, JUNK, 1),
                 (E0, "upgrade", 1),
                 (C2, JUNK, 1),
                 (D3, JUNK, 1),
                 (D1, JUNK, 1),
             ],
-            &[(C0, C1), (D0, E0), (D2, D3)],
+            &[(C0, C1), (D0, E0), (D2, D3), (D1, E1)],
             D1,
             6,
         )
@@ -1929,7 +1921,7 @@ mod tests {
 
         assert_eq!(
             top_doors(&advice, D1),
-            vec![E1],
+            vec![D2],
             "precondition: the one RU-safe corridor is the primary"
         );
         assert!(
