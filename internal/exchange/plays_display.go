@@ -5,9 +5,8 @@ import (
 	"math"
 )
 
-// ScaleTargetChaos is the chaos a play is scaled up to before it is worth the
-// reader's attention. It mirrors SCALE_TARGET_CHAOS in
-// desktop/src/lib/exchange/view.ts, the owner constant of POE-192.
+// ScaleTargetChaos is the amount of chaos a play is scaled up to before it
+// is worth the reader's attention. It is the owner constant for POE-192.
 const ScaleTargetChaos = 100
 
 // DisplayBasis is how a row's displayed quantity was chosen.
