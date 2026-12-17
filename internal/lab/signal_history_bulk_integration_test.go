@@ -30,26 +30,33 @@ func (s overlappingHistorySource) SignalHistoryBulk(ctx context.Context, scope l
 	return s.Repository.SignalHistoryBulk(ctx, scope, keys, limit)
 }
 
-// seedSignalHistory inserts one gem_signals row per age, timed against the
-// database clock the history predicate compares with, and a gem_features row
-// for each when withFeatures is set. base distinguishes series' values.
+// seedSignalHistory reads the database clock once and inserts one gem_signals
+// row per age. When withFeatures is set, each gem_features row shares its
+// signal's timestamp. base distinguishes series' values.
 func seedSignalHistory(t *testing.T, pool *pgxpool.Pool, scope league.Scope, name, variant string, base float64, withFeatures bool, ages ...time.Duration) {
 	t.Helper()
+	ctx := context.Background()
+	var seedTime time.Time
+	if err := pool.QueryRow(ctx, `SELECT date_trunc('second', NOW())`).Scan(&seedTime); err != nil {
+		t.Fatalf("read database clock: %v", err)
+	}
+
 	signals := []string{"STABLE", "RISING", "FALLING", "HERD"}
 	for i, age := range ages {
-		if _, err := pool.Exec(context.Background(), `
+		timestamp := seedTime.Add(-age)
+		if _, err := pool.Exec(ctx, `
 			INSERT INTO gem_signals (league, time, name, variant, signal, sellability, window_signal, advanced_signal)
-			VALUES ($1, date_trunc('second', NOW()) - make_interval(secs => $2), $3, $4, $5, 50, $6, $7)`,
-			scope.ID(), age.Seconds(), name, variant, signals[i%len(signals)], "WINDOW", map[bool]string{true: "ADV"}[i%2 == 0]); err != nil {
+			VALUES ($1, $2, $3, $4, $5, 50, $6, $7)`,
+			scope.ID(), timestamp, name, variant, signals[i%len(signals)], "WINDOW", map[bool]string{true: "ADV"}[i%2 == 0]); err != nil {
 			t.Fatalf("seed signal %s %s: %v", name, variant, err)
 		}
 		if !withFeatures {
 			continue
 		}
-		if _, err := pool.Exec(context.Background(), `
+		if _, err := pool.Exec(ctx, `
 			INSERT INTO gem_features (league, time, name, variant, chaos, listings, vel_long_price, vel_long_listing)
-			VALUES ($1, date_trunc('second', NOW()) - make_interval(secs => $2), $3, $4, $5, $6, $7, $8)`,
-			scope.ID(), age.Seconds(), name, variant, base+float64(i), 10+i, base/10+float64(i), -float64(i)); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			scope.ID(), timestamp, name, variant, base+float64(i), 10+i, base/10+float64(i), -float64(i)); err != nil {
 			t.Fatalf("seed feature %s %s: %v", name, variant, err)
 		}
 	}
