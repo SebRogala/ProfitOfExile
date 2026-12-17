@@ -6,9 +6,11 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"profitofexile/internal/league"
@@ -50,6 +52,50 @@ func seedSignalHistory(t *testing.T, pool *pgxpool.Pool, scope league.Scope, nam
 			scope.ID(), age.Seconds(), name, variant, base+float64(i), 10+i, base/10+float64(i), -float64(i)); err != nil {
 			t.Fatalf("seed feature %s %s: %v", name, variant, err)
 		}
+	}
+}
+
+type historyFeatureInsertDelay struct{}
+
+func (historyFeatureInsertDelay) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(strings.TrimSpace(data.SQL), "INSERT INTO gem_features ") {
+		// A full second crosses a database-clock boundary regardless of
+		// the offset between the database and test clocks.
+		time.Sleep(time.Second)
+	}
+	return ctx
+}
+
+func (historyFeatureInsertDelay) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestKeepRegressionSignalHistorySeedSharesTimestamp(t *testing.T) {
+	ctx := context.Background()
+	pool := labIntegrationPool(t)
+	scope := collectiveLeague(t, pool, "POE562-HistorySeed")
+	cfg := pool.Config()
+	cfg.ConnConfig.Tracer = historyFeatureInsertDelay{}
+	seedPool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("open delayed seed pool: %v", err)
+	}
+	t.Cleanup(seedPool.Close)
+
+	ages := []time.Duration{time.Hour, 2 * time.Hour}
+	seedSignalHistory(t, seedPool, scope, "History Timestamp", "20/20", 50, true, ages...)
+
+	var signals, matched int
+	err = pool.QueryRow(ctx, `
+		SELECT count(*), count(f.time)
+		FROM gem_signals s
+		LEFT JOIN gem_features f
+		  ON f.league = s.league AND f.name = s.name AND f.variant = s.variant AND f.time = s.time
+		WHERE s.league = $1`, scope.ID()).Scan(&signals, &matched)
+	if err != nil {
+		t.Fatalf("read seeded signal timestamps: %v", err)
+	}
+	if signals != len(ages) || matched != signals {
+		t.Fatalf("%d of %d seeded signals have a matching feature timestamp, want %d of %d",
+			matched, signals, len(ages), len(ages))
 	}
 }
 
