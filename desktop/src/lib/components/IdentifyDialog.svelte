@@ -28,6 +28,7 @@
 	type StableUpdateController = ReturnType<typeof createSettingsUpdateController>;
 	let displayStable = $state.raw<StableUpdateController | null>(null);
 	let activeStable = $state.raw<StableUpdateController | null>(null);
+	let stableRelaunchSettled = false;
 	let betaRequestId = 0;
 	const dialogId = $props.id();
 	const betaHintId = `${dialogId}-beta-hints`;
@@ -67,6 +68,9 @@
 		return () => {
 			active = false;
 			betaRequestId++;
+			if (activeStable?.status === 'error' || stableRelaunchSettled) {
+				activeStable = null;
+			}
 		};
 	});
 
@@ -112,7 +116,10 @@
 			? stableInstallController(stableOffer.version)
 			: stableOffer;
 		activeStable = controller;
+		stableRelaunchSettled = false;
 		await controller.installUpdate();
+		// The controller stays in downloading after a successful relaunch.
+		if (controller.status === 'downloading') stableRelaunchSettled = true;
 	}
 
 	async function toggleBeta() {
