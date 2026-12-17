@@ -60,7 +60,12 @@ func BuildMarketOverview(features []GemFeature, signals []GemSignal, market *Mar
 			}
 			stats = append(stats, colorStat{color, math.Round(sum / float64(len(cvs)))})
 		}
-		sort.Slice(stats, func(i, j int) bool { return stats[i].avgCV > stats[j].avgCV })
+		sort.Slice(stats, func(i, j int) bool {
+			if stats[i].avgCV == stats[j].avgCV {
+				return stats[i].color < stats[j].color
+			}
+			return stats[i].avgCV > stats[j].avgCV
+		})
 		if len(stats) > 0 {
 			resp.MostVolatileColor = stats[0].color
 			resp.MostVolatileCV = stats[0].avgCV
