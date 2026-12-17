@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"profitofexile/internal/price/resolve"
 )
 
 // Priority controls queue ordering in the Gate.
@@ -143,6 +145,19 @@ func ParseCacheKey(key string) (gem, variant string) {
 // ComputeSignals derives market health signals from the top listings and the
 // seller counts among them (seller names are never kept).
 func ComputeSignals(listings []TradeListingDetail, sellers SellerCounts) TradeSignals {
+	signals := computeListingSignals(listings, sellers)
+	if len(listings) > 0 {
+		prices := make([]float64, len(listings))
+		for i, listing := range listings {
+			prices[i] = listing.ChaosPrice
+		}
+		sort.Float64s(prices)
+		signals.PriceOutlier = priceOutlier(listings[0].ChaosPrice, medianChaosPrice(prices))
+	}
+	return signals
+}
+
+func computeListingSignals(listings []TradeListingDetail, sellers SellerCounts) TradeSignals {
 	if len(listings) == 0 {
 		return TradeSignals{
 			SellerConcentration: "NORMAL",
@@ -166,25 +181,23 @@ func ComputeSignals(listings []TradeListingDetail, sellers SellerCounts) TradeSi
 		staleness = "STALE"
 	}
 
-	// Price outlier: cheapest < 50% of median of top 10 (using normalized chaos prices).
-	median := medianChaosPrice(listings)
-	outlier := listings[0].ChaosPrice < median*0.5
-
 	return TradeSignals{
 		SellerConcentration: concentration,
 		CheapestStaleness:   staleness,
-		PriceOutlier:        outlier,
 		UniqueAccounts:      sellers.Unique,
 		TopSellerListings:   sellers.TopListings,
 	}
 }
 
-// BuildResult assembles a TradeLookupResult from raw search + fetch data.
-// NormalizeToChaos converts a listing price to chaos using the divine rate.
-// Handles "divine" currency; everything else assumed to be chaos-equivalent.
+func listingChaosPrice(listing TradeListingDetail, divineRate float64) (float64, bool) {
+	return resolve.ChaosOf(resolve.Money{Amount: listing.Price, Currency: listing.Currency}, divineRate)
+}
+
+// NormalizeToChaos returns the legacy listing sort key, using the native price
+// as a fallback to preserve listing order and staleness.
 func NormalizeToChaos(price float64, currency string, divineRate float64) float64 {
-	if currency == "divine" && divineRate > 0 {
-		return math.Round(price*divineRate*10) / 10 // round to 1 decimal
+	if chaos, ok := resolve.ChaosOf(resolve.Money{Amount: price, Currency: currency}, divineRate); ok {
+		return chaos
 	}
 	return price
 }
@@ -193,16 +206,23 @@ func NormalizeToChaos(price float64, currency string, divineRate float64) float6
 // docs/TRADE-LIFECYCLE.md#trade-price-definition (POE-302).
 const tradePriceListingCount = 3
 
+// BuildResult assembles a TradeLookupResult from raw search + fetch data.
 func BuildResult(gem, variant, league string, sr SearchResponse, listings []TradeListingDetail, sellers SellerCounts, divineRate float64) *TradeLookupResult {
-	// Normalize all listing prices to chaos.
 	for i := range listings {
 		listings[i].ChaosPrice = NormalizeToChaos(listings[i].Price, listings[i].Currency, divineRate)
 	}
-
-	// Re-sort by chaos price (divine listings may have shifted position).
 	sort.Slice(listings, func(i, j int) bool {
 		return listings[i].ChaosPrice < listings[j].ChaosPrice
 	})
+
+	prices := make([]float64, 0, len(listings))
+	for i := range listings {
+		chaos, ok := listingChaosPrice(listings[i], divineRate)
+		listings[i].ChaosPrice = chaos
+		if ok {
+			prices = append(prices, chaos)
+		}
+	}
 
 	tradeURL := ""
 	if sr.QueryID != "" && league != "" {
@@ -215,56 +235,41 @@ func BuildResult(gem, variant, league string, sr SearchResponse, listings []Trad
 		Variant:     variant,
 		Total:       sr.Total,
 		Listings:    listings,
+		Signals:     computeListingSignals(listings, sellers),
 		DivinePrice: divineRate,
 		TradeURL:    tradeURL,
 		FetchedAt:   time.Now(),
 	}
 
-	if len(listings) > 0 {
-		result.PriceFloor = listings[0].ChaosPrice
-
-		ceiling := listings[0].ChaosPrice
-		for _, l := range listings {
-			if l.ChaosPrice > ceiling {
-				ceiling = l.ChaosPrice
-			}
-		}
-		result.PriceCeiling = ceiling
-		result.PriceSpread = ceiling - listings[0].ChaosPrice
-		result.MedianTop3 = medianTop3ChaosPrice(listings)
-		result.MedianTop10 = medianChaosPrice(listings)
+	if len(prices) > 0 {
+		result.PriceFloor = prices[0]
+		result.PriceCeiling = prices[len(prices)-1]
+		result.PriceSpread = result.PriceCeiling - result.PriceFloor
+		result.MedianTop3 = medianTop3ChaosPrice(prices)
+		result.MedianTop10 = medianChaosPrice(prices)
+		result.Signals.PriceOutlier = priceOutlier(result.PriceFloor, result.MedianTop10)
 	}
-
-	result.Signals = ComputeSignals(listings, sellers)
 
 	return result
 }
 
-func medianTop3ChaosPrice(listings []TradeListingDetail) float64 {
-	cheapest := append([]TradeListingDetail(nil), listings...)
-	sort.SliceStable(cheapest, func(i, j int) bool {
-		return cheapest[i].ChaosPrice < cheapest[j].ChaosPrice
-	})
-	return medianChaosPrice(cheapest[:min(len(cheapest), tradePriceListingCount)])
+func priceOutlier(cheapest, median float64) bool {
+	return cheapest < median*0.5
 }
 
-// medianPrice returns the median price from a slice of listings.
-func medianChaosPrice(listings []TradeListingDetail) float64 {
-	if len(listings) == 0 {
+func medianTop3ChaosPrice(sortedPrices []float64) float64 {
+	return medianChaosPrice(sortedPrices[:min(len(sortedPrices), tradePriceListingCount)])
+}
+
+func medianChaosPrice(sortedPrices []float64) float64 {
+	n := len(sortedPrices)
+	if n == 0 {
 		return 0
 	}
-
-	prices := make([]float64, len(listings))
-	for i, l := range listings {
-		prices[i] = l.ChaosPrice
-	}
-	sort.Float64s(prices)
-
-	n := len(prices)
 	if n%2 == 0 {
-		return math.Round(((prices[n/2-1]+prices[n/2])/2)*100) / 100
+		return math.Round(((sortedPrices[n/2-1]+sortedPrices[n/2])/2)*100) / 100
 	}
-	return prices[n/2]
+	return sortedPrices[n/2]
 }
 
 // UsableQuoteMaxAge is how old a quote may be and still price a craft

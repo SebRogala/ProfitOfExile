@@ -2,6 +2,7 @@ package trade
 
 import (
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -74,10 +75,18 @@ func (c *TradeCache) Get(key string) (*TradeLookupResult, bool) {
 // is updated and the key is promoted. If the cache is at capacity, the
 // least-recently-used entry is evicted first.
 func (c *TradeCache) Set(key string, result *TradeLookupResult) {
-	// LatestLookups restores normalized listings without this derived field;
-	// older desktop contributions also lack it. Derive it before publishing.
+	// LatestLookups restores listings without MedianTop3 and can carry an outlier
+	// flag based on an unconvertible listing.
 	derived := *result
-	derived.MedianTop3 = medianTop3ChaosPrice(derived.Listings)
+	prices := make([]float64, 0, len(derived.Listings))
+	for _, listing := range derived.Listings {
+		if chaos, ok := listingChaosPrice(listing, derived.DivinePrice); ok {
+			prices = append(prices, chaos)
+		}
+	}
+	sort.Float64s(prices)
+	derived.MedianTop3 = medianTop3ChaosPrice(prices)
+	derived.Signals.PriceOutlier = len(prices) > 0 && priceOutlier(prices[0], medianChaosPrice(prices))
 	result = &derived
 
 	c.mu.Lock()
