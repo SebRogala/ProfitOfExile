@@ -569,7 +569,7 @@ describe('POE-519 desktop expanded cached listings', () => {
 
 	it.each([
 		['1/0', '1/0'], ['1/20', '1/20'], ['20/0', '20/0'], ['20/20', '20/20'],
-		['1', '1'], ['20', '20'], ['21/20c', '21/20'], ['21/23c', '21/23']
+		['1', '1'], ['20', '20'], ['21/20c', '21/20c'], ['21/23c', '21/23c']
 	])('keep:happy: POE-519 expansion of %s sends trade variant %s in the cache-only POST', async (variant, tradeVariant) => {
 		history.fetch.mockResolvedValue([]);
 		await expand(play({ variant }));
@@ -707,9 +707,9 @@ describe('POE-522 desktop native listings refresh', () => {
 		refreshButton(expanded).click();
 		await settle();
 		expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'trade_lookup')).toEqual([
-			['trade_lookup', expect.objectContaining({ gem: TYPICAL.name, variant: '21/23', mode: 'dedication' })]
+			['trade_lookup', expect.objectContaining({ gem: TYPICAL.name, variant: '21/23c', mode: 'dedication' })]
 		]);
-		expect(requests).toEqual([{ gem: TYPICAL.name, variant: '21/23', force: false, cacheOnly: true }]);
+		expect(requests).toEqual([{ gem: TYPICAL.name, variant: '21/23c', force: false, cacheOnly: true }]);
 		expect(requestUrls).toEqual(['https://server.test/api/trade/lookup']);
 		pending.resolve(lookupResult([listing(41, 1)]));
 		await settle();

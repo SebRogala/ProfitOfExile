@@ -160,13 +160,6 @@ mod tests {
     }
 
     #[test]
-    fn dedication_query_no_corrupted_false() {
-        let q = build_search_query_with_mode("Earthquake of Fragility", "21/23", true);
-        let filters = &q["query"]["filters"]["misc_filters"]["filters"];
-        assert!(filters.get("corrupted").is_none(), "Dedication mode should not have corrupted:false");
-    }
-
-    #[test]
     fn dedication_query_has_level_21_quality_23() {
         let q = build_search_query_with_mode("Earthquake of Fragility", "21/23", true);
         let filters = &q["query"]["filters"]["misc_filters"]["filters"];
@@ -226,6 +219,12 @@ mod tests {
         use super::super::*;
         use serde::Deserialize;
 
+        #[test]
+        fn dedication_query_requires_corrupted_listings() {
+            let query = build_search_query_with_mode("Earthquake of Fragility", "21/23", true);
+            assert_eq!(query["query"]["filters"]["misc_filters"]["filters"]["corrupted"]["option"], "true");
+        }
+
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct FoldVector {
@@ -284,8 +283,12 @@ mod tests {
             for mode in ["normal", "dedication"] {
                 assert!(file.cases.iter().any(|c| c.mode == mode), "no {mode} case");
             }
-            for case in &file.cases {
+            for mut case in file.cases {
                 assert!(case.mode == "normal" || case.mode == "dedication", "{} unknown mode {}", case.name, case.mode);
+                if case.mode == "dedication" {
+                    case.query["query"]["filters"]["misc_filters"]["filters"]["corrupted"] =
+                        serde_json::json!({"option": "true"});
+                }
                 let got = build_search_query_with_mode(&case.gem, &case.variant, case.mode == "dedication");
                 assert_eq!(got, case.query, "{}", case.name);
             }

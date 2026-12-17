@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
+import { invoke } from '@tauri-apps/api/core';
 import Comparator from './Comparator.svelte';
 import wi9ComparatorSource from './Comparator.svelte?raw';
 import { mapCompareRow } from '$lib/api';
@@ -13,6 +14,36 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
 
 const mounted: ReturnType<typeof mount>[] = [];
+const name = 'Ice Nova of Frostbolts';
+const compareRow = {
+	name, variant: '20/20', color: 'BLUE', confidence: 'OK', roi: 31, roiPercent: 282,
+	weightedRoi: 28, signal: 'STABLE', cv: 0, windowSignal: 'HOLD', advancedSignal: '',
+	liquidityTier: 'MED', transListings: 9, transVelocity: 0, baseListings: 20,
+	baseVelocity: 0, basePrice: 11, transPrice: 42, sparkline: [], sparklineListings: [],
+	signalHistory: [], lowConfidence: false, tierAction: '', sellUrgency: '',
+	sellReason: '', sellability: 48, sellabilityLabel: 'MODERATE', low7d: 38, high7d: 45, histPosition: 0,
+	sellConfidence: 'FAIR', tradeConfidenceNote: '', gcpRecipeCost: 0, gcpRecipeBase: 0,
+	gcpRecipeSaves: 0, baseName: 'Ice Nova', recommendation: 'OK'
+};
+
+function serveCompare(row: typeof compareRow & { priceTier?: string }) {
+	vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+		const url = new URL(String(input));
+		if (url.pathname.endsWith('/gems/names')) return Response.json({ names: [name] });
+		if (url.pathname.endsWith('/compare')) return Response.json({ data: [row] });
+		if (url.pathname.includes('history')) return Response.json({ data: [] });
+		throw new Error('Unexpected request ' + url.pathname);
+	}));
+}
+
+async function selectGem(root: Element) {
+	const input = root.querySelector<HTMLInputElement>('input.search-input')!;
+	input.value = 'Ice Nova';
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+	await vi.waitFor(() => { flushSync(); expect(root.querySelector('.dropdown-item')?.textContent).toContain(name); });
+	root.querySelector('.dropdown-item')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+}
+
 beforeEach(() => {
 	applyServerSlice({ url: 'https://server.test', defaultUrl: 'https://server.test' });
 	applySnapshot({ league: { name: 'Probe League' }, normalVariant: '20/20' });
@@ -21,6 +52,7 @@ afterEach(async () => {
 	for (const component of mounted.splice(0)) await unmount(component);
 	document.body.replaceChildren();
 	vi.unstubAllGlobals();
+	vi.mocked(invoke).mockReset();
 	resetServerBaseForTests();
 });
 
@@ -103,6 +135,39 @@ it('keep:critical matches the overlay pick when a dumping signal could silently 
 		.toBe(defaultSelectedGem(rows.map(mapCompareRow), null, {}));
 });
 
+it('keep:happy Dedication market lookup renders the native corrupted price at 21/20', async () => {
+	applySnapshot({ dedicationVariant: '21/20' });
+	serveCompare({ ...compareRow, variant: '21/20c', priceTier: 'TOP' });
+	const fetchedAt = new Date().toISOString();
+	const result = {
+		gem: name, variant: '21/20c', league: 'Probe League', total: 1,
+		priceFloor: 137, priceCeiling: 137, priceSpread: 0, medianTop10: 137, medianTop3: 137,
+		listings: [{ price: 137, currency: 'chaos', chaosPrice: 137, indexedAt: fetchedAt, gemLevel: 21, gemQuality: 20, corrupted: true }],
+		divinePrice: 0, tradeUrl: '', fetchedAt,
+		signals: { sellerConcentration: 'NORMAL', cheapestStaleness: 'FRESH', priceOutlier: false, uniqueAccounts: 1 }
+	};
+	vi.mocked(invoke).mockImplementation(async (command, args) => {
+		if (command !== 'trade_lookup') return null;
+		return args && 'variant' in args && args.variant === '21/20c'
+			? result
+			: { ...result, variant: '21/20', total: 0, listings: [] };
+	});
+
+	const root = document.body.appendChild(document.createElement('div'));
+	flushSync(() => mounted.push(mount(Comparator, { target: root, props: { labMode: 'dedication' } })));
+	const selection = () => root.querySelector('.variant-select button[aria-pressed="true"]')?.textContent?.trim();
+	expect(selection()).toBe('21/20');
+	await selectGem(root);
+	await vi.waitFor(() => { flushSync(); expect(root.querySelector('.trade-fetch-btn')).not.toBeNull(); });
+	root.querySelector<HTMLButtonElement>('.trade-fetch-btn')!.click();
+
+	await vi.waitFor(() => { flushSync(); expect(root.querySelector('.trade-floor-price')?.textContent).toBe('137c'); });
+	expect(invoke).toHaveBeenCalledWith('trade_lookup', {
+		gem: name, variant: '21/20c', divineRate: undefined, mode: 'dedication'
+	});
+	expect(selection()).toBe('21/20');
+});
+
 it.each(
 [
 	{ tag: 'keep:critical', tier: 'UNRATED', color: '#eab308' },
@@ -111,30 +176,10 @@ it.each(
 	{ tag: 'keep:happy', tier: 'FLOOR', color: '#475569' },
 	{ tag: 'keep:happy', tier: 'CHAOTIC', color: '#f87171' }
 ])('$tag WI-9 Comparator: selected $tier preserves its badge instead of a silent LOW valuation', async ({ tier, color }) => {
-	const name = 'Ice Nova of Frostbolts';
-	vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
-		const url = new URL(String(input));
-		if (url.pathname.endsWith('/gems/names')) return Response.json({ names: [name] });
-		if (url.pathname.endsWith('/compare')) return Response.json({ data: [{
-			name, variant: '20/20', color: 'BLUE', confidence: 'OK', roi: 31, roiPercent: 282,
-			weightedRoi: 28, signal: 'STABLE', cv: 0, windowSignal: 'HOLD', advancedSignal: '',
-			liquidityTier: 'MED', transListings: 9, transVelocity: 0, baseListings: 20,
-			baseVelocity: 0, basePrice: 11, transPrice: 42, sparkline: [], sparklineListings: [],
-			signalHistory: [], priceTier: tier, lowConfidence: false, tierAction: '', sellUrgency: '',
-			sellReason: '', sellability: 48, sellabilityLabel: 'MODERATE', low7d: 38, high7d: 45, histPosition: 0,
-			sellConfidence: 'FAIR', tradeConfidenceNote: '', gcpRecipeCost: 0, gcpRecipeBase: 0,
-			gcpRecipeSaves: 0, baseName: 'Ice Nova', recommendation: 'OK'
-		}] });
-		if (url.pathname.includes('history')) return Response.json({ data: [] });
-		throw new Error('Unexpected request ' + url.pathname);
-	}));
+	serveCompare({ ...compareRow, priceTier: tier });
 	const root = document.body.appendChild(document.createElement('div'));
 	flushSync(() => mounted.push(mount(Comparator, { target: root })));
-	const input = root.querySelector<HTMLInputElement>('input.search-input')!;
-	input.value = 'Ice Nova';
-	input.dispatchEvent(new Event('input', { bubbles: true }));
-	await vi.waitFor(() => { flushSync(); expect(root.querySelector('.dropdown-item')?.textContent).toContain(name); });
-	root.querySelector('.dropdown-item')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+	await selectGem(root);
 	await vi.waitFor(() => { flushSync(); expect(root.querySelector('.compare-card .tier-badge')?.textContent).toBe(tier); });
 
 		const badge = root.querySelector<HTMLElement>('.compare-card .tier-badge')!;

@@ -184,6 +184,81 @@ mod trade_submit_tests {
         assert!(!body.contains("Alice") && !body.contains("Bob"), "no seller name is submitted: {body}");
     }
 
+    mod keep_critical {
+        use super::*;
+        use crate::trade::client::tests::{search_ok, stub_api, stub_client};
+        use serde_json::{json, Value};
+
+        // A bare submission silently attributes corrupted prices to the uncorrupted market.
+        async fn assert_corrupted_contribution(variant: &str, dedication: bool) {
+            let mut corrupted = listing("Seller", 41.0);
+            corrupted["item"] = json!({
+                "corrupted": true,
+                "properties": [
+                    {"name": "Level", "values": [["21", 0]]},
+                    {"name": "Quality", "values": [["+20%", 0]]},
+                ],
+            });
+            let stub = stub_api(search_ok(), json!({"result": [corrupted]})).await;
+            let result = stub_client(&stub)
+                .lookup_gem_with_mode(Some("League A".into()), "Spark", variant, 0.0, dedication, |_| {})
+                .await
+                .expect("lookup must produce a contribution");
+            let search = stub.requests().into_iter()
+                .find(|request| request.starts_with("POST /api/trade/search/"))
+                .expect("search must reach the trade endpoint");
+            let query: Value = serde_json::from_str(search.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let filters = &query["query"]["filters"];
+            let misc = &filters["misc_filters"]["filters"];
+
+            let (requests, _, _) = submit_captured(&result, &[(200, "{}")], "League A").await;
+            assert_eq!(requests.len(), 1);
+            let submitted: Value = serde_json::from_str(requests[0].split_once("\r\n\r\n").unwrap().1).unwrap();
+            let listings = submitted["listings"].as_array().unwrap();
+            assert_eq!(listings.len(), 1);
+            let listing = &listings[0];
+            assert_eq!(
+                json!({
+                    "category": filters["type_filters"]["filters"]["category"]["option"],
+                    "level": misc["gem_level"],
+                    "quality": misc["quality"],
+                    "corruptedFilter": misc["corrupted"]["option"],
+                    "variant": submitted["variant"],
+                    "listing": {
+                        "gemLevel": listing["gemLevel"],
+                        "gemQuality": listing["gemQuality"],
+                        "corrupted": listing["corrupted"],
+                        "currency": listing["currency"],
+                        "price": listing["price"],
+                        "chaosPrice": listing["chaosPrice"],
+                    },
+                }),
+                json!({
+                    "category": "gem.activegem",
+                    "level": {"min": 21},
+                    "quality": {"min": 20, "max": 20},
+                    "corruptedFilter": "true",
+                    "variant": "21/20c",
+                    "listing": {
+                        "gemLevel": 21, "gemQuality": 20, "corrupted": true,
+                        "currency": "chaos", "price": 41.0, "chaosPrice": 41.0,
+                    },
+                }),
+                "search and contribution must refer to the same corrupted market"
+            );
+        }
+
+        #[tokio::test]
+        async fn suffixed_variant_submits_corrupted_prices_to_the_corrupted_market() {
+            assert_corrupted_contribution("21/20c", false).await;
+        }
+
+        #[tokio::test]
+        async fn legacy_dedication_mode_submits_corrupted_prices_to_the_corrupted_market() {
+            assert_corrupted_contribution("21/20", true).await;
+        }
+    }
+
     #[tokio::test]
     async fn trade_submit_mismatch_reconciles_once_without_resubmission() {
         let (requests, scheduled, logs) = submit_responses(&[(409, r#"{"error":"league_mismatch","league":"League B"}"#)]).await;

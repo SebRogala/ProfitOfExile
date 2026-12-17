@@ -27,13 +27,14 @@ const cacheMiss = () => new Response(null, { status: 204 });
 
 /** Each cache-only trade lookup takes the next queued answer; a pending one resolves when the test says so. */
 let lookups: Array<Promise<Response>> = [];
-function serve() {
-	vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+function serve(lookup?: (request: RequestInit | undefined) => Response) {
+	vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, request?: RequestInit) => {
 		const url = new URL(String(input), window.location.origin);
 		switch (url.pathname) {
 			case '/api/analysis/gems/names': return Response.json({ names: [name] });
 			case '/api/analysis/compare': return Response.json({ data: [compareRow] });
 			case '/api/trade/lookup': {
+				if (lookup) return lookup(request);
 				const next = lookups.shift();
 				if (!next) throw new Error('Unplanned trade lookup');
 				return next;
@@ -52,11 +53,11 @@ function pending() {
 
 const mounted: ReturnType<typeof mount>[] = [];
 /** Mounts with a reactive `league` prop: the getter reads a SvelteMap, so `setLeague` re-runs the component's effects. */
-function attach(league: string) {
+function attach(league: string, labMode: 'normal' | 'dedication' = 'normal') {
 	const props = new SvelteMap([['league', league]]);
 	const target = document.createElement('div');
 	document.body.append(target);
-	flushSync(() => { mounted.push(mount(Comparator, { target, props: { get league() { return props.get('league')!; } } })); });
+	flushSync(() => { mounted.push(mount(Comparator, { target, props: { get league() { return props.get('league')!; }, labMode } })); });
 	return { root: target, setLeague: (next: string) => flushSync(() => { props.set('league', next); }) };
 }
 async function settle() {
@@ -109,6 +110,27 @@ describe('Comparator league fence', () => {
 	});
 
 	describe('cache-only lookup', () => {
+		it('keep:happy Dedication market lookup renders the cached corrupted price at 21/20', async () => {
+			serve((request) => {
+				const body = JSON.parse(String(request?.body));
+				if (body.gem !== name || body.variant !== '21/20c' || body.cacheOnly !== true) return cacheMiss();
+				const fetchedAt = new Date().toISOString();
+				return Response.json({
+					gem: name, variant: '21/20c', league: 'A', total: 1, priceFloor: 137, priceCeiling: 137,
+					priceSpread: 0, medianTop10: 137, medianTop3: 137, divinePrice: 200, tradeUrl: '', fetchedAt,
+					signals: {}, listings: [{ price: 137, currency: 'chaos', chaosPrice: 137, indexedAt: fetchedAt,
+						gemLevel: 21, gemQuality: 20, corrupted: true }]
+				});
+			});
+			const { root } = attach('A', 'dedication');
+			const picker = root.querySelector<HTMLSelectElement>('.variant-select select')!;
+			picker.value = '21/20';
+			picker.dispatchEvent(new Event('change', { bubbles: true }));
+			await selectGem(root);
+			await vi.waitFor(() => expect(tradePrice(root)).toBe('137c'));
+			expect(picker.value).toBe('21/20');
+		});
+
 		it('renders the trade price of a current-league result', async () => {
 			serve();
 			lookups.push(Promise.resolve(tradeHit('A')));

@@ -890,12 +890,19 @@ pub(crate) mod tests {
     pub(crate) struct StubApi {
         base_url: String,
         requests: Arc<Mutex<Vec<String>>>,
+        server: tokio::task::JoinHandle<()>,
     }
 
     impl StubApi {
         /// Every request received so far, head and body, oldest first.
-        fn requests(&self) -> Vec<String> {
+        pub(crate) fn requests(&self) -> Vec<String> {
             self.requests.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        }
+    }
+
+    impl Drop for StubApi {
+        fn drop(&mut self) {
+            self.server.abort();
         }
     }
 
@@ -908,7 +915,7 @@ pub(crate) mod tests {
         let base_url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = requests.clone();
-        tokio::spawn(async move {
+        let server = tokio::spawn(async move {
             loop {
                 let Ok((mut sock, _)) = listener.accept().await else {
                     return;
@@ -932,7 +939,7 @@ pub(crate) mod tests {
                 let _ = sock.shutdown().await;
             }
         });
-        StubApi { base_url, requests }
+        StubApi { base_url, requests, server }
     }
 
     /// Read one request: headers, then as many body bytes as `content-length`

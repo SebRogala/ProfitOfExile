@@ -519,7 +519,7 @@ describe('POE-519 web expanded cached listings', () => {
 
 	it.each([
 		['1/0', '1/0'], ['1/20', '1/20'], ['20/0', '20/0'], ['20/20', '20/20'],
-		['1', '1'], ['20', '20'], ['21/20c', '21/20'], ['21/23c', '21/23']
+		['1', '1'], ['20', '20'], ['21/20c', '21/20c'], ['21/23c', '21/23c']
 	])('keep:happy: POE-519 expansion of %s sends trade variant %s in the cache-only POST', async (variant, tradeVariant) => {
 		history.fetch.mockResolvedValue([]);
 		await expand(play({ variant }));

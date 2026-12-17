@@ -158,8 +158,8 @@ describe('POE-522 native recent listings adapter', () => {
 	it.each([
 		{ variant: '20/20', rateValue: null, tradeVariant: '20/20', mode: undefined },
 		{ variant: '20/20', rateValue: 230, tradeVariant: '20/20', mode: undefined },
-		{ variant: '21/23c', rateValue: null, tradeVariant: '21/23', mode: 'dedication' },
-		{ variant: '21/23c', rateValue: 230, tradeVariant: '21/23', mode: 'dedication' }
+		{ variant: '21/23c', rateValue: null, tradeVariant: '21/23c', mode: 'dedication' },
+		{ variant: '21/23c', rateValue: 230, tradeVariant: '21/23c', mode: 'dedication' }
 	])('keep:critical: $variant at rate $rateValue uses its native market; a crossed market silently misprices a sale', async ({ variant, rateValue, tradeVariant, mode }) => {
 		rate.current = rateValue;
 		const result: TradeLookupResult = {
