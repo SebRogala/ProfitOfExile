@@ -303,6 +303,71 @@ describe('Identify Device beta access', () => {
 });
 
 describe('Identify Device stable downgrade', () => {
+	const downloadFailure = 'Synthetic download failure';
+	const progressLine = 'Downloading… (2KB). The app restarts when done.';
+	const replacementVersion = '0.11.4';
+
+	async function withReopenedStableDownload(assertReopened: (failDownload: () => void) => Promise<void>) {
+		const display = stableOffer();
+		const install = stableOffer();
+		const reopened = stableOffer(replacementVersion);
+		let failDownload!: () => void;
+		const download = new Promise<void>((resolve) => { failDownload = resolve; });
+		install.downloadAndInstall.mockImplementation(async (progress) => {
+			progress?.({ event: 'Started', data: { contentLength: 4096 } });
+			progress?.({ event: 'Progress', data: { chunkLength: 2048 } });
+			await download;
+			throw new Error(downloadFailure);
+		});
+		serveStable(Promise.resolve(display.handle), Promise.resolve(install.handle), Promise.resolve(reopened.handle));
+		const props = $state({ open: true });
+		components.push(mount(IdentifyDialog, { target: document.body, props }));
+		flushSync();
+
+		try {
+			await expectText(`v${olderStable}`);
+			requireButton('Install stable').click();
+			await expectText(progressLine);
+
+			requireButton('Cancel').click();
+			flushSync();
+			expect(document.querySelector('.dialog')).toBeNull();
+			props.open = false;
+			flushSync();
+			props.open = true;
+			flushSync();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			flushSync();
+			await assertReopened(failDownload);
+		} finally {
+			failDownload();
+		}
+	}
+
+	it('keep:regression: a reopened dialog shows progress for the stable build being installed', async () => {
+		await withReopenedStableDownload(async () => {
+			await expectText(progressLine);
+			const busy = requireButton('Installing…');
+			expect(busy.disabled).toBe(true);
+			expect(busy.getAttribute('aria-busy')).toBe('true');
+			const box = busy.closest('.downgrade');
+			expect(box?.textContent).toContain(`v${olderStable}`);
+			expect(box?.textContent).not.toContain(`v${replacementVersion}`);
+		});
+	});
+
+	it('keep:regression: a reopened dialog shows the failed stable install with Retry', async () => {
+		await withReopenedStableDownload(async (failDownload) => {
+			failDownload();
+
+			await expectText(`⚠ Install failed: ${downloadFailure}. You stay on this beta build.`);
+			const box = requireButton('Retry').closest('.downgrade');
+			expect(box?.textContent).toContain(`v${olderStable}`);
+			expect(box?.textContent).not.toContain(`v${replacementVersion}`);
+			expect(relaunch).not.toHaveBeenCalled();
+		});
+	});
+
 	it('keep:happy: installs the older stable offer through the explicit dialog action', async () => {
 		const display = stableOffer();
 		const install = stableOffer();
