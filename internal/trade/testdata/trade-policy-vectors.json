@@ -1,0 +1,47 @@
+{
+  "signals": [
+    {"name": "four sellers are thin", "prices": [10, 10, 10, 10], "unique": 4, "topListings": 1, "concentration": "THIN", "staleness": "FRESH", "outlier": false},
+    {"name": "five sellers are concentrated", "prices": [10, 10, 10, 10, 10], "unique": 5, "topListings": 1, "concentration": "CONCENTRATED", "staleness": "FRESH", "outlier": false},
+    {"name": "seven sellers are concentrated", "prices": [10, 10, 10, 10, 10, 10, 10], "unique": 7, "topListings": 1, "concentration": "CONCENTRATED", "staleness": "FRESH", "outlier": false},
+    {"name": "eight sellers are normal", "prices": [10, 10, 10, 10, 10, 10, 10, 10], "unique": 8, "topListings": 1, "concentration": "NORMAL", "staleness": "FRESH", "outlier": false},
+    {"name": "one listing is thin", "prices": [10], "unique": 1, "topListings": 1, "concentration": "THIN", "staleness": "FRESH", "outlier": false},
+    {"name": "half the listings is concentrated", "prices": [10, 10, 10, 10, 10, 10, 10, 10], "unique": 5, "topListings": 4, "concentration": "CONCENTRATED", "staleness": "FRESH", "outlier": false},
+    {"name": "a strict majority takes precedence over concentrated", "prices": [10, 10, 10, 10, 10, 10, 10, 10, 10, 10], "unique": 5, "topListings": 6, "concentration": "MONOPOLY", "staleness": "FRESH", "outlier": false},
+    {"name": "two listings with one seller imply monopoly", "prices": [10, 10], "unique": 1, "topListings": 0, "concentration": "MONOPOLY", "staleness": "FRESH", "outlier": false},
+    {"name": "cheapest just under one hour is fresh", "prices": [9, 10, 10], "agesMinutes": [59, 420, 421], "unique": 3, "topListings": 1, "concentration": "THIN", "staleness": "FRESH", "outlier": false},
+    {"name": "cheapest just over one hour is aging", "prices": [9, 10, 10], "agesMinutes": [61, 420, 421], "unique": 3, "topListings": 1, "concentration": "THIN", "staleness": "AGING", "outlier": false},
+    {"name": "cheapest just under six hours is aging", "prices": [9, 10, 10], "agesMinutes": [359, 420, 421], "unique": 3, "topListings": 1, "concentration": "THIN", "staleness": "AGING", "outlier": false},
+    {"name": "cheapest just over six hours is stale", "prices": [9, 10, 10], "agesMinutes": [361, 5, 6], "unique": 3, "topListings": 1, "concentration": "THIN", "staleness": "STALE", "outlier": false},
+    {"name": "half the median is within range", "prices": [5, 10, 10], "unique": 3, "topListings": 1, "concentration": "THIN", "staleness": "FRESH", "outlier": false},
+    {"name": "below half the median is an outlier", "prices": [4, 10, 10], "unique": 3, "topListings": 1, "concentration": "THIN", "staleness": "FRESH", "outlier": true}
+  ],
+  "queries": [
+    {
+      "name": "level and quality below 20 stay unpinned",
+      "gem": "öäüéèêáàâíóúÖÄÜÉñ",
+      "level": 19,
+      "quality": 19,
+      "nameField": "type",
+      "tradeName": "oaueeeaaaiouOAUEñ",
+      "miscFilters": {"corrupted": {"option": "false"}}
+    },
+    {
+      "name": "level and quality 20 use exact bounds",
+      "gem": "Maelström of Testing",
+      "level": 20,
+      "quality": 20,
+      "nameField": "term",
+      "tradeName": "Maelstrom of Testing",
+      "miscFilters": {"corrupted": {"option": "false"}, "gem_level": {"min": 20, "max": 20}, "quality": {"min": 20, "max": 20}}
+    },
+    {
+      "name": "level 21 stays pinned while quality 21 is omitted",
+      "gem": "Synthetic Gem",
+      "level": 21,
+      "quality": 21,
+      "nameField": "type",
+      "tradeName": "Synthetic Gem",
+      "miscFilters": {"corrupted": {"option": "false"}, "gem_level": {"min": 21, "max": 21}}
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 pub mod client;
 pub mod commands;
+#[cfg(test)] mod policy_tests;
 pub mod query;
 pub mod rate_limiter;
 pub mod signals;
