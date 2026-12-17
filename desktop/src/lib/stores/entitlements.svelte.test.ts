@@ -669,3 +669,135 @@ describe('registration', () => {
 		expect(refreshed).toBe(true);
 	});
 });
+
+/**
+ * The beta toggle in the identify dialog writes the role the server just set
+ * (`applySelfSetRole`) — but the server caches `/me`, so the next answers can
+ * still carry the role from before the toggle. Those answers must not roll the
+ * device back off beta; any other role, the pin's expiry or a server switch
+ * ends the hold.
+ */
+describe('self-set role pin', () => {
+	const betaBody = { role: 'beta', channel: 'beta', features: ['temple', 'merc', 'exchange', 'beta'] };
+	const userReply = (alias: string | null) => ({ role: 'user', channel: 'stable', features: ['temple'], alias });
+	let warn: ReturnType<typeof vi.spyOn>;
+
+	beforeEach(() => {
+		vi.resetModules();
+		vi.useFakeTimers();
+		mocks.deviceStatus.status = { device_id: 'device-1' };
+		mocks.fetchDeviceMe.mockReset();
+		warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		warn.mockRestore();
+	});
+
+	async function reply(mod: typeof import('./entitlements.svelte'), body: unknown) {
+		mocks.fetchDeviceMe.mockResolvedValueOnce(body);
+		void mod.loadEntitlements();
+		await vi.advanceTimersByTimeAsync(0);
+	}
+
+	/** A registered plain user that has just switched itself to beta. */
+	async function selfSetBeta() {
+		const mod = await import('./entitlements.svelte');
+		await reply(mod, userReply('Test PC'));
+		mod.applySelfSetRole(betaBody, 'user');
+		return mod;
+	}
+
+	function grant(mod: typeof import('./entitlements.svelte')) {
+		return {
+			role: mod.entitlements.role,
+			channel: mod.entitlements.channel,
+			features: [...mod.entitlements.features],
+			registrationRole: mod.registration.role
+		};
+	}
+
+	// keep:critical — a cached pre-toggle answer would silently move the device back
+	// to stable and hide its beta features right after the server granted them.
+	it('keeps the self-set beta grant over a stale user answer while writing its registration', async () => {
+		const mod = await selfSetBeta();
+		mod.markRegistered('New PC');
+
+		await reply(mod, userReply('Test PC'));
+
+		expect(mod.entitlements.role).toBe('beta');
+		expect(mod.entitlements.channel).toBe('beta');
+		expect(mod.entitlements.features).toContain('beta');
+		expect(mod.registration.role).toBe('beta');
+		expect(mod.registration.state).toBe('registered');
+		expect(mod.registration.alias).toBe('Test PC');
+	});
+
+	// keep:critical — a pin outliving an operator's role change would hide every
+	// later answer that happens to name the old role, silently keeping a stale grant.
+	it('writes a third role and stops holding against the pre-toggle role', async () => {
+		const mod = await selfSetBeta();
+		mod.markRegistered('New PC');
+
+		await reply(mod, { role: 'editor', channel: 'beta', features: ['temple', 'merc', 'exchange', 'beta'], alias: 'Test PC' });
+		expect(grant(mod)).toEqual({
+			role: 'editor',
+			channel: 'beta',
+			features: ['temple', 'merc', 'exchange', 'beta'],
+			registrationRole: 'editor'
+		});
+		expect({ state: mod.registration.state, alias: mod.registration.alias }).toEqual({ state: 'registered', alias: 'New PC' });
+
+		await reply(mod, { role: 'editor', channel: 'beta', features: ['temple', 'merc', 'exchange', 'beta'], alias: 'New PC' });
+		await reply(mod, userReply('Renamed PC'));
+
+		expect(mod.entitlements.role).toBe('user');
+		expect(mod.entitlements.channel).toBe('stable');
+		expect(mod.entitlements.features).toEqual(['temple']);
+		expect(mod.registration.role).toBe('user');
+		expect(mod.registration.state).toBe('registered');
+		expect(mod.registration.alias).toBe('Renamed PC');
+	});
+
+	// keep:critical — a pin that never expired would keep the device on beta for the
+	// whole session after the server really did move it back to user.
+	it('holds the pre-toggle role for exactly SELF_SET_PIN_MS', async () => {
+		const mod = await selfSetBeta();
+
+		await vi.advanceTimersByTimeAsync(mod.SELF_SET_PIN_MS - 1);
+		await reply(mod, userReply('Test PC'));
+		expect(grant(mod)).toEqual({
+			role: 'beta',
+			channel: 'beta',
+			features: ['temple', 'merc', 'exchange', 'beta'],
+			registrationRole: 'beta'
+		});
+
+		await vi.advanceTimersByTimeAsync(1);
+		await reply(mod, userReply('Test PC'));
+
+		expect(mod.entitlements.role).toBe('user');
+		expect(mod.entitlements.channel).toBe('stable');
+		expect(mod.entitlements.features).toEqual(['temple']);
+		expect(mod.registration.role).toBe('user');
+		expect(mod.registration.state).toBe('registered');
+		expect(mod.registration.alias).toBe('Test PC');
+	});
+
+	// keep:critical — a pin carried across a server switch would discard the new
+	// server's first answer and leave the device with no grant from either server.
+	it('drops the pin on resetEntitlements', async () => {
+		const mod = await selfSetBeta();
+
+		mod.resetEntitlements();
+		await reply(mod, userReply('Test PC'));
+
+		expect(mod.entitlements.role).toBe('user');
+		expect(mod.entitlements.channel).toBe('stable');
+		expect(mod.entitlements.features).toEqual(['temple']);
+		expect(mod.registration.role).toBe('user');
+		expect(mod.registration.state).toBe('registered');
+		expect(mod.registration.alias).toBe('Test PC');
+	});
+});
