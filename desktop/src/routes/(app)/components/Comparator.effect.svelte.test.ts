@@ -23,7 +23,7 @@ const compareRow = {
 	signalHistory: [], lowConfidence: false, tierAction: '', sellUrgency: '',
 	sellReason: '', sellability: 48, sellabilityLabel: 'MODERATE', low7d: 38, high7d: 45, histPosition: 0,
 	sellConfidence: 'FAIR', tradeConfidenceNote: '', gcpRecipeCost: 0, gcpRecipeBase: 0,
-	gcpRecipeSaves: 0, baseName: 'Ice Nova', recommendation: 'OK'
+	gcpRecipeSaves: 0, baseName: 'Ice Nova', recommendation: 'OK', transfiguredName: name
 };
 
 function serveCompare(row: typeof compareRow & { priceTier?: string }) {
