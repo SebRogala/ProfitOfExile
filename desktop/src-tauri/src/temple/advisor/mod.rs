@@ -3569,8 +3569,9 @@ mod tests {
     fn each_walked_board_is_explained_by_exactly_the_rules_that_decided_it() {
         let expected: [&[&str]; 8] = [
             // 1 Tombs — a free kill, and a door decided by the scarcity chain.
-            // `Ru` is on the corridor into E2's Sanctum, not on the pick.
-            &["Rd", "R2", "FasterArrival", "R1Gradient", "Rs", "Ru"],
+            // The corridor into E2's Sanctum joins the cut-off D3 to the
+            // Entrance, so RU skips it (POE-553 skip-when-joining).
+            &["Rd", "R2", "FasterArrival", "R1Gradient", "Rs"],
             // 2 Corruption Chamber — no target room on the board, so no RV:
             // the door chain decides, R1-apex on the Apex corridors, and R4
             // on the corruption upgrade that builds tier 3.
