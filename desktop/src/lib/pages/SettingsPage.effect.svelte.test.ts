@@ -15,7 +15,6 @@ const ipc = vi.hoisted(() => ({
 }));
 /** What the page asked the editor and preview windows to open. */
 const overlays = vi.hoisted(() => ({ editorOpens: [] as (string | null)[], previews: [] as string[] }));
-const updates = vi.hoisted(() => ({ useNativeCheck: false }));
 
 /** What the stubbed Rust answers the page's mount reads with; everything else answers null. */
 const ANSWERS: Record<string, unknown> = {
@@ -70,29 +69,30 @@ vi.mock('$lib/overlay/ocr-preview', async () => {
 		})
 	};
 });
-vi.mock('$lib/updater/settings-update.svelte', async () => {
-	const actual = await vi.importActual<typeof import('$lib/updater/settings-update.svelte')>(
-		'$lib/updater/settings-update.svelte'
-	);
-	return {
-		...actual,
-		createSettingsUpdateController: (snapshot: Parameters<typeof actual.createSettingsUpdateController>[0]) =>
-			actual.createSettingsUpdateController(snapshot, updates.useNativeCheck ? undefined : {
-				checkForUpdate: async () => null,
-				relaunch: async () => {}
-			})
-	};
-});
-
 let { flushSync, mount, unmount } = await import('svelte');
 let SettingsPage: typeof import('./SettingsPage.svelte').default;
+
+async function loadSettingsPage() {
+	vi.resetModules();
+	({ flushSync, mount, unmount } = await import('svelte'));
+	SettingsPage = (await import('./SettingsPage.svelte')).default;
+}
 
 // ssot.svelte.ts holds the choice at module level; fresh modules per case keep
 // one case's click from showing up as the next case's stored choice.
 beforeEach(async () => {
-	vi.resetModules();
-	({ flushSync, mount, unmount } = await import('svelte'));
-	SettingsPage = (await import('./SettingsPage.svelte')).default;
+	vi.doMock('$lib/updater/settings-update.svelte', async (importOriginal) => {
+		const actual = await importOriginal<typeof import('$lib/updater/settings-update.svelte')>();
+		return {
+			...actual,
+			createSettingsUpdateController: (snapshot: Parameters<typeof actual.createSettingsUpdateController>[0]) =>
+				actual.createSettingsUpdateController(snapshot, {
+					checkForUpdate: async () => null,
+					relaunch: async () => {}
+				})
+		};
+	});
+	await loadSettingsPage();
 });
 
 let app: ReturnType<typeof mount> | null = null;
@@ -637,6 +637,8 @@ describe('SettingsPage Overlay Positions', () => {
 });
 
 it('keep:critical: background and Settings checks never silently offer an older stable build', async () => {
+	vi.doUnmock('$lib/updater/settings-update.svelte');
+	await loadSettingsPage();
 	const { initStatusStore, store } = await import('$lib/stores/status.svelte');
 	const { registration, resetEntitlements } = await import('$lib/stores/entitlements.svelte');
 	const { serverBase } = await import('$lib/stores/server-base.svelte');
@@ -652,7 +654,6 @@ it('keep:critical: background and Settings checks never silently offer an older 
 		throw new Error(`Unexpected request: ${String(url)}`);
 	});
 
-	updates.useNativeCheck = true;
 	vi.mocked(getVersion).mockResolvedValue(running);
 	vi.mocked(check).mockImplementation(async (options) => options?.allowDowngrades === true ? older : null);
 	vi.stubGlobal('fetch', fetchAtBoundary);
@@ -678,8 +679,10 @@ it('keep:critical: background and Settings checks never silently offer an older 
 		await settle();
 		const row = labelled('About', 'Updates');
 		press(row, 'Check for Updates');
-		await vi.waitFor(() => expect(squash(row)).toContain('You are on the latest version.'));
+		await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(3));
+		await settle();
 		expect(vi.mocked(check).mock.calls).toEqual([[], [], []]);
+		expect(squash(row)).toContain('You are on the latest version.');
 		expect(buttonIn(row, 'Install & Restart')).toBeUndefined();
 	} finally {
 		stopStatus?.();
@@ -694,6 +697,5 @@ it('keep:critical: background and Settings checks never silently offer an older 
 		vi.unstubAllGlobals();
 		vi.mocked(check).mockReset();
 		vi.mocked(getVersion).mockReset();
-		updates.useNativeCheck = false;
 	}
 });

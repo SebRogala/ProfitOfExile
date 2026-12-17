@@ -317,7 +317,10 @@ describe('Identify Device stable downgrade', () => {
 		await openDialog();
 
 		try {
-			await expectText(`v${olderStable}`);
+			await vi.waitFor(() => expect({
+				action: button('Install stable')?.textContent?.trim(),
+				versionShown: document.body.textContent?.includes(`v${olderStable}`)
+			}).toEqual({ action: 'Install stable', versionShown: true }));
 			await expectText('Optional downgrade: installs this older stable build, then the app restarts.');
 			await expectText(stableSettingsWarning);
 			await expectText(`You are on beta build ${running}; stable 0.12.0 replaces it when it ships.`);
