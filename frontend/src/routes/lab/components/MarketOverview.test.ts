@@ -31,8 +31,8 @@ it('keep:regression renders overview averages without deltas', async () => {
 			labels.find((element) => element.textContent?.trim() === label)
 				?.nextElementSibling?.textContent?.trim();
 
-		expect.soft(valueFor('Market avg price (transfigured):')).toMatch(/^42c(?:\s|$)/);
-		expect.soft(valueFor('Market avg base listings:')).toMatch(/^17(?:\s|$)/);
+		expect.soft(valueFor('Market avg price (transfigured):')).toMatch(/^42c(?:\s*\(\+3\)\/12h)?$/);
+		expect.soft(valueFor('Market avg base listings:')).toMatch(/^17(?:\s*\(-2\)\/12h)?$/);
 		expect.soft(target.textContent).not.toContain('/12h');
 
 		for (const key of ['avgTransPriceDelta', 'avgBaseListingsDelta']) {
