@@ -26,8 +26,8 @@
 	let betaBusy = $state<'enable' | 'disable' | null>(null);
 	let betaMessage = $state<{ text: string; error?: boolean } | null>(null);
 	type StableUpdateController = ReturnType<typeof createSettingsUpdateController>;
-	let stableUpdate = $state.raw<StableUpdateController | null>(null);
-	let installingStable = $state.raw<StableUpdateController | null>(null);
+	let displayStable = $state.raw<StableUpdateController | null>(null);
+	let activeStable = $state.raw<StableUpdateController | null>(null);
 	let betaRequestId = 0;
 	const dialogId = $props.id();
 	const betaHintId = `${dialogId}-beta-hints`;
@@ -40,7 +40,8 @@
 	const onBetaBuild = $derived(appVersion.includes('-beta.'));
 	const releaseVersion = $derived(prereleaseBaseVersion(appVersion));
 	const downgradeEligible = $derived(!!releaseVersion && canCheckStableDowngrade());
-	const stableOffer = $derived(downgradeEligible ? stableUpdate : null);
+	const stableOffer = $derived(activeStable ?? (downgradeEligible ? displayStable : null));
+	const installingStable = $derived(activeStable?.status === 'downloading');
 
 	$effect(() => {
 		if (open) {
@@ -70,19 +71,19 @@
 	});
 
 	$effect(() => {
-		stableUpdate = null;
-		if (!open || !downgradeEligible) return;
+		displayStable = null;
+		if (!open || !downgradeEligible || activeStable) return;
 
 		let active = true;
 		let displayOffer: Update | null = null;
 		void checkStableDowngrade(appVersion).then((offer) => {
 			if (!offer) return;
-			if (!active || !open || !downgradeEligible) {
+			if (!active || !open || !downgradeEligible || activeStable) {
 				void discardUpdateOffer(offer);
 				return;
 			}
 			displayOffer = offer;
-			stableUpdate = stableInstallController(offer.version);
+			displayStable = stableInstallController(offer.version);
 		}).catch(() => {});
 
 		return () => {
@@ -106,14 +107,12 @@
 	}
 
 	async function installStable() {
-		if (!stableOffer || installingStable || betaBusy) return;
+		if (!stableOffer || !downgradeEligible || installingStable || betaBusy) return;
 		const controller = stableOffer.status === 'error'
 			? stableInstallController(stableOffer.version)
 			: stableOffer;
-		stableUpdate = controller;
-		installingStable = controller;
+		activeStable = controller;
 		await controller.installUpdate();
-		if (controller.status === 'error') installingStable = null;
 	}
 
 	async function toggleBeta() {
@@ -279,7 +278,7 @@
 						{#if canToggleBeta || needsAlias}
 							<Button
 								type="button"
-								disabled={needsAlias || betaBusy !== null || installingStable !== null}
+								disabled={needsAlias || betaBusy !== null || installingStable}
 								title={needsAlias ? 'Not registered' : undefined}
 								aria-busy={betaBusy !== null ? 'true' : undefined}
 								aria-describedby={betaHintId}
@@ -295,7 +294,7 @@
 					</div>
 					{#if canToggleBeta || needsAlias}
 						<div id={betaHintId}>
-							{#if stableOffer}
+							{#if stableOffer && downgradeEligible}
 								<div class="hint">You are on beta build {appVersion}; stable {releaseVersion} replaces it when it ships.</div>
 							{:else if registeredRole === 'user' && releaseVersion}
 								<div class="hint">You are on a beta build; stable {releaseVersion} will replace it. To leave sooner, install stable by hand.</div>
@@ -319,7 +318,7 @@
 								<span class="channel">v{stableOffer.version}</span>
 								<Button
 									type="button"
-									disabled={installingStable !== null || betaBusy !== null}
+									disabled={installingStable || betaBusy !== null || !downgradeEligible}
 									aria-busy={installingStable ? 'true' : undefined}
 									aria-describedby={stableHintId}
 									onclick={installStable}
@@ -330,8 +329,8 @@
 							<div id={stableHintId}>
 								{#if installingStable}
 									<div class="hint" role="status">
-										{installingStable.progress > 0
-											? `Downloading… (${Math.round(installingStable.progress / 1024)}KB). The app restarts when done.`
+										{stableOffer.progress > 0
+											? `Downloading… (${Math.round(stableOffer.progress / 1024)}KB). The app restarts when done.`
 											: 'Downloading…'}
 									</div>
 								{:else}
