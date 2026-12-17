@@ -1,15 +1,16 @@
 package mercenary
 
-// Code generated from desktop/src/lib/mercenaries/__fixtures__/mercenary-stats.json.
-// DO NOT EDIT by hand — regenerate when the fixture changes.
+// Maintain this set by hand to match testdata/families.golden. The Rust test
+// support_families_match_the_committed_golden in
+// desktop/src-tauri/src/mercenary/vocab.rs regenerates it with MERC_FAMILIES_UPDATE=1.
+// TestKnownFamilies_* fails until the set matches the golden.
 //
 // The mercenary support vocabulary's icon FAMILIES, derived exactly the way
-// desktop/src-tauri/src/mercenary/vocab.rs derives them (vocab.rs:131-173):
+// desktop/src-tauri/src/mercenary/vocab.rs derives them:
 // take every entry whose id starts with `mercenary.support_`, strip a trailing
 // ` (Tier N)` suffix, strip a leading grade word (`Lesser `, `Greater `,
-// `Gilded `), then fold the result through the family alias table
-// (`vocab.rs:51-68`). `Lesser Chain (Tier 1)`, `Chain (Tier 2)` and
-// `Gilded Chain (Tier 3)` are three tiers of the one family `Chain`; the alias
+// `Gilded `), then fold the result through FAMILY_ALIASES. `Lesser Chain (Tier 1)`,
+// `Chain (Tier 2)` and `Gilded Chain (Tier 3)` are three tiers of `Chain`. The alias
 // table is the only place two different display names become one family, and
 // it is a closed list of whole names rather than a prefix rule (POE-211).
 //
@@ -17,19 +18,16 @@ package mercenary
 // spoofable client, and without a closed set one device can create unbounded
 // keys — 459 real keys (153 families x 3 tiers), or as many rows as the rate
 // limit allows, all of them art nothing will ever match. Validating against
-// the shipped vocabulary makes
-// the key space finite and equal to the vocabulary the desktop resolves
-// against. It is a fixed list because the vocabulary ships with a build; a new
-// league's supports arrive as a fixture change on both sides, and
-// families_test.go re-derives this map from the fixture so the two cannot
-// drift silently.
+// the shipped vocabulary makes the key space finite and equal to the vocabulary
+// the desktop resolves against. The list is fixed because the vocabulary ships
+// with a build. A new league's supports arrive as a vocabulary fixture change.
 //
 // Skill entries are deliberately excluded: only supports are read from a cell
 // icon, so only supports can key a template.
 //
 // DEPLOY ORDER: the server must ship no later than a change to the fixture.
-// This map and the desktop's vocabulary come from the same file, but they ship
-// on separate pipelines (deploy.yml on merge to main; desktop.yml on a
+// This map and the desktop's vocabulary originate in the same fixture but
+// ship on separate pipelines (deploy.yml on merge to main; desktop.yml on a
 // v-desktop-* tag), so a desktop released first knows families this server does
 // not and every upload of one is refused. That is a degradation, not an outage
 // — the pool simply does not learn the new families — and it is reported rather
