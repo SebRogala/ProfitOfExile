@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { setDeviceBeta } from '$lib/api';
-	import { checkForUpdates, store } from '$lib/stores/status.svelte';
+	import { checkForUpdates, invalidateUpdateOffer, store } from '$lib/stores/status.svelte';
 	import { getServerUrl } from '$lib/stores/server-base.svelte';
 	import {
 		applySelfSetRole, entitlements, getEntitlementsResetGeneration, markRegistered,
@@ -79,7 +79,9 @@
 			return;
 		}
 
+		const previousChannel = entitlements.channel;
 		applySelfSetRole(result.body, preRole);
+		if (previousChannel !== entitlements.channel) invalidateUpdateOffer();
 		if (!enable) {
 			if (canShowResult()) betaMessage = { text: 'Beta disabled.' };
 			return;

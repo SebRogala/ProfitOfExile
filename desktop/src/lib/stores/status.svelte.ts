@@ -183,6 +183,20 @@ async function refreshEntitlementsThenCheck(): Promise<void> {
 	await checkForUpdates();
 }
 
+type UpdateCheckResult = { kind: 'offered'; version: string } | { kind: 'none' } | { kind: 'failed' };
+
+let updateOfferGeneration = 0;
+
+function setUpdateOffer(version: string | null): void {
+	store.updateAvailable = version !== null;
+	store.updateVersion = version ?? '';
+}
+
+export function invalidateUpdateOffer(): void {
+	updateOfferGeneration++;
+	setUpdateOffer(null);
+}
+
 /**
  * Silently check for app updates and update the store.
  *
@@ -190,21 +204,18 @@ async function refreshEntitlementsThenCheck(): Promise<void> {
  * of the two manifests is higher. Only the version is kept here, so the offer
  * itself is released; Settings re-checks before it installs anything.
  */
-type UpdateCheckResult = { kind: 'offered'; version: string } | { kind: 'none' } | { kind: 'failed' };
-
 export async function checkForUpdates(): Promise<UpdateCheckResult> {
+	const startedIn = updateOfferGeneration;
 	try {
 		const update = await checkForUpdate();
+		const version = update?.version ?? null;
+		if (startedIn === updateOfferGeneration) setUpdateOffer(version);
 		if (update) {
-			const version = update.version;
-			store.updateAvailable = true;
-			store.updateVersion = version;
 			await update.close().catch(e => console.warn('[updater] could not release the offer:', e));
-			return { kind: 'offered', version };
 		}
-		store.updateAvailable = false;
-		store.updateVersion = '';
-		return { kind: 'none' };
+		return version === null || startedIn !== updateOfferGeneration
+			? { kind: 'none' }
+			: { kind: 'offered', version };
 	} catch (e) {
 		console.warn('[updater] check failed:', e);
 		return { kind: 'failed' };
