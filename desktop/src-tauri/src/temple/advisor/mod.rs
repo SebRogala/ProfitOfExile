@@ -4324,8 +4324,40 @@ mod tests {
         }
     }
 
+    fn shrine_change_advice(open_doors: &[(Slot, Slot)]) -> Advice {
+        let state = board(
+            &[(D0, "", 0), (C0, JUNK, 1), (D1, JUNK, 1), (E0, JUNK, 1)],
+            open_doors,
+            D0,
+            5,
+        );
+        advise(
+            &state,
+            &[offer("Xopec", Change, "Shrine of Empowerment")],
+            1,
+            &rush(),
+            &TempleConfig::default(),
+            N,
+            SEED,
+        )
+    }
+
     mod keep_critical {
         use super::*;
+
+        // A non-joining corridor can silently dilute the Shrine's only upgrade pick.
+        #[test]
+        fn shrine_change_declines_doors_that_leave_the_room_disconnected() {
+            let advice = shrine_change_advice(&[(D0, C0)]);
+            let top = &advice.recommendations[0];
+
+            assert!(top.option.doors.is_empty(), "{}", ranking_dump(&advice));
+            assert!(
+                has_reason(top, |reason| matches!(reason, Reason::RuDeclined { slot: D0 })),
+                "the Shrine must decline the key: {:?}",
+                top.reasons
+            );
+        }
 
         // keep:critical — POE-415, RC's reference tier. Silent consequence:
         // with the current room unread the board carries a tier-0 stand-in,
@@ -4689,6 +4721,26 @@ mod tests {
 
     mod keep_regression {
         use super::*;
+
+        #[test]
+        fn shrine_change_opens_the_corridor_that_joins_the_entrance() {
+            let advice = shrine_change_advice(&[(D0, C0), (D1, E1)]);
+            let top = &advice.recommendations[0];
+            let architect = top.option.architect.as_ref().expect("resolved Shrine change");
+            assert_eq!(
+                (architect.kind, &architect.line, architect.built_tier),
+                (Change, &Line::Upgrade, Tier::T1)
+            );
+
+            assert_eq!(
+                top.option.doors,
+                fixtures::doors(&[(D0, D1)]),
+                "{} {:?} should spend its key joining the Entrance\n{}",
+                architect.display_name,
+                architect.built_tier,
+                ranking_dump(&advice)
+            );
+        }
 
         // keep:regression — POE-496, Operator-reported: POE-415's Cradle
         // target set left no corridor on the Corruption Chamber arrival board
