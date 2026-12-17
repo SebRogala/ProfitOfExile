@@ -46,7 +46,7 @@ async function selectGem(root: Element) {
 
 beforeEach(() => {
 	applyServerSlice({ url: 'https://server.test', defaultUrl: 'https://server.test' });
-	applySnapshot({ league: { name: 'Probe League' }, normalVariant: '20/20' });
+	applySnapshot({ league: { name: 'Probe League' }, normalVariant: '20/20', dedicationVariant: '21/23' });
 });
 afterEach(async () => {
 	for (const component of mounted.splice(0)) await unmount(component);
@@ -136,7 +136,6 @@ it('keep:critical matches the overlay pick when a dumping signal could silently 
 });
 
 it('keep:happy Dedication market lookup renders the native corrupted price at 21/20', async () => {
-	applySnapshot({ dedicationVariant: '21/20' });
 	serveCompare({ ...compareRow, variant: '21/20c', priceTier: 'TOP' });
 	const fetchedAt = new Date().toISOString();
 	const result = {
@@ -156,6 +155,10 @@ it('keep:happy Dedication market lookup renders the native corrupted price at 21
 	const root = document.body.appendChild(document.createElement('div'));
 	flushSync(() => mounted.push(mount(Comparator, { target: root, props: { labMode: 'dedication' } })));
 	const selection = () => root.querySelector('.variant-select button[aria-pressed="true"]')?.textContent?.trim();
+	const option = Array.from(root.querySelectorAll<HTMLButtonElement>('.variant-select button'))
+		.find((button) => button.textContent?.trim() === '21/20');
+	expect(option).toBeDefined();
+	flushSync(() => option!.click());
 	expect(selection()).toBe('21/20');
 	await selectGem(root);
 	await vi.waitFor(() => { flushSync(); expect(root.querySelector('.trade-fetch-btn')).not.toBeNull(); });

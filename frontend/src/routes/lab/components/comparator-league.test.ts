@@ -27,12 +27,12 @@ const cacheMiss = () => new Response(null, { status: 204 });
 
 /** Each cache-only trade lookup takes the next queued answer; a pending one resolves when the test says so. */
 let lookups: Array<Promise<Response>> = [];
-function serve(lookup?: (request: RequestInit | undefined) => Response) {
+function serve(lookup?: (request: RequestInit | undefined) => Response, row = compareRow) {
 	vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, request?: RequestInit) => {
 		const url = new URL(String(input), window.location.origin);
 		switch (url.pathname) {
 			case '/api/analysis/gems/names': return Response.json({ names: [name] });
-			case '/api/analysis/compare': return Response.json({ data: [compareRow] });
+			case '/api/analysis/compare': return Response.json({ data: [row] });
 			case '/api/trade/lookup': {
 				if (lookup) return lookup(request);
 				const next = lookups.shift();
@@ -121,11 +121,13 @@ describe('Comparator league fence', () => {
 					signals: {}, listings: [{ price: 137, currency: 'chaos', chaosPrice: 137, indexedAt: fetchedAt,
 						gemLevel: 21, gemQuality: 20, corrupted: true }]
 				});
-			});
+			}, { ...compareRow, variant: '21/20c' });
 			const { root } = attach('A', 'dedication');
 			const picker = root.querySelector<HTMLSelectElement>('.variant-select select')!;
 			picker.value = '21/20';
 			picker.dispatchEvent(new Event('change', { bubbles: true }));
+			await settle();
+			expect(picker.value).toBe('21/20');
 			await selectGem(root);
 			await vi.waitFor(() => expect(tradePrice(root)).toBe('137c'));
 			expect(picker.value).toBe('21/20');
