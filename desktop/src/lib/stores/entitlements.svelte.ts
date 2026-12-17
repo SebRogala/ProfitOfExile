@@ -149,15 +149,12 @@ export const registration = $state<Registration>({ state: 'checking', alias: '',
  */
 let identifiedAlias: string | null = null;
 
-function writeRegistration(answered: Registration): void {
-	if (identifiedAlias !== null) {
-		registration.role = answered.role;
-		if (answered.state === 'registered' && answered.alias === identifiedAlias) identifiedAlias = null;
-		return;
-	}
-	registration.state = answered.state;
-	registration.alias = answered.alias;
-	registration.role = answered.role;
+function writeRegistration(answered: Registration, preserveRole: boolean): void {
+	if (answered.state === 'registered' && answered.alias === identifiedAlias) identifiedAlias = null;
+	const pendingAlias = preserveRole ? null : identifiedAlias;
+	registration.state = pendingAlias === null ? answered.state : 'registered';
+	registration.alias = pendingAlias ?? answered.alias;
+	if (!preserveRole) registration.role = answered.role;
 }
 
 /** A miss — no device id yet or a failed request — unless an identify pinned it. */
@@ -270,6 +267,28 @@ function write(answered: Entitlements): void {
 	entitlements.features = answered.features;
 }
 
+export const SELF_SET_PIN_MS = 10 * 60 * 1000;
+let selfSetPin: { preRole: string; expiresAt: number } | null = null;
+
+export function applySelfSetRole(body: unknown, preRole: string): void {
+	const answered = normalizeEntitlements(body);
+	write(answered);
+	registration.role = answered.role;
+	selfSetPin = { preRole, expiresAt: Date.now() + SELF_SET_PIN_MS };
+}
+
+function writeDeviceMe(body: unknown): void {
+	const answered = normalizeEntitlements(body);
+	const preserveRole = selfSetPin !== null
+		&& Date.now() < selfSetPin.expiresAt
+		&& answered.role === selfSetPin.preRole;
+	if (!preserveRole) {
+		selfSetPin = null;
+		write(answered);
+	}
+	writeRegistration(normalizeRegistration(body), preserveRole);
+}
+
 /** The load chain in flight, so two callers cannot start two of them. */
 let loading: Promise<void> | null = null;
 
@@ -295,6 +314,12 @@ function newLanded(): { promise: Promise<void>; resolve: () => void; settled: bo
  * again at once.
  */
 let generation = 0;
+let resetGeneration = 0;
+
+// Refreshes invalidate /me reads. Only a reset invalidates a write to the server.
+export function getEntitlementsResetGeneration(): number {
+	return resetGeneration;
+}
 
 /**
  * Ask the server what this device is entitled to, retrying until it answers.
@@ -354,8 +379,10 @@ export function refreshEntitlements(): Promise<void> {
  */
 export function resetEntitlements(): void {
 	generation++;
+	resetGeneration++;
 	write(defaultEntitlements());
 	identifiedAlias = null;
+	selfSetPin = null;
 	registration.state = 'checking';
 	registration.alias = '';
 	registration.role = '';
@@ -372,8 +399,7 @@ async function runLoad(): Promise<void> {
 			continue;
 		}
 		if (outcome.kind === 'answer') {
-			write(normalizeEntitlements(outcome.body));
-			writeRegistration(normalizeRegistration(outcome.body));
+			writeDeviceMe(outcome.body);
 			const waiting = landed;
 			const done = registration.state !== 'unknown';
 			// Cleared before the callers resume, so one that loads or resets

@@ -516,6 +516,39 @@ export async function fetchDeviceMe(): Promise<unknown> {
 	return get<unknown>('/device/me');
 }
 
+type DeviceBetaResult =
+	| { ok: true; body: unknown }
+	| { ok: false; status: number; error: string; errorFromBody?: boolean };
+
+export async function setDeviceBeta(beta: boolean): Promise<DeviceBetaResult> {
+	const base = getApiBase();
+	const unreachable = { ok: false, status: 0, error: '' } as const;
+	if (!base) return unreachable;
+
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 15_000);
+	try {
+		const response = await fetch(`${base}/device/beta`, {
+			method: 'POST',
+			headers: { ...deviceHeaders(), 'Content-Type': 'application/json' },
+			body: JSON.stringify({ beta }),
+			signal: controller.signal,
+		});
+		if (response.ok) return { ok: true, body: await response.json() };
+
+		const body = await response.json().catch(() => null);
+		controller.signal.throwIfAborted();
+		if (typeof body?.error === 'string' && body.error.trim()) {
+			return { ok: false, status: response.status, error: body.error, errorFromBody: true };
+		}
+		return { ok: false, status: response.status, error: response.statusText };
+	} catch {
+		return unreachable;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 export async function fetchStatus(): Promise<StatusData> {
 	try {
 		const status = await get<any>('/analysis/status');

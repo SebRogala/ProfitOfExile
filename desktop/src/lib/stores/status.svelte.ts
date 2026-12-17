@@ -190,19 +190,23 @@ async function refreshEntitlementsThenCheck(): Promise<void> {
  * of the two manifests is higher. Only the version is kept here, so the offer
  * itself is released; Settings re-checks before it installs anything.
  */
-async function checkForUpdates() {
+type UpdateCheckResult = { kind: 'offered'; version: string } | { kind: 'none' } | { kind: 'failed' };
+
+export async function checkForUpdates(): Promise<UpdateCheckResult> {
 	try {
 		const update = await checkForUpdate();
 		if (update) {
+			const version = update.version;
 			store.updateAvailable = true;
-			store.updateVersion = update.version;
+			store.updateVersion = version;
 			await update.close().catch(e => console.warn('[updater] could not release the offer:', e));
-		} else {
-			store.updateAvailable = false;
-			store.updateVersion = '';
+			return { kind: 'offered', version };
 		}
+		store.updateAvailable = false;
+		store.updateVersion = '';
+		return { kind: 'none' };
 	} catch (e) {
-		// Silent — don't bother the user if the check fails (network, GitHub down, etc.)
 		console.warn('[updater] check failed:', e);
+		return { kind: 'failed' };
 	}
 }

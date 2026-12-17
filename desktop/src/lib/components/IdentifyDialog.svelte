@@ -1,8 +1,13 @@
 <script lang="ts">
-	import { store } from '$lib/stores/status.svelte';
+	import { setDeviceBeta } from '$lib/api';
+	import { checkForUpdates, store } from '$lib/stores/status.svelte';
 	import { getServerUrl } from '$lib/stores/server-base.svelte';
-	import { markRegistered, refreshEntitlements, registration } from '$lib/stores/entitlements.svelte';
+	import {
+		applySelfSetRole, entitlements, getEntitlementsResetGeneration, markRegistered,
+		refreshEntitlements, registration,
+	} from '$lib/stores/entitlements.svelte';
 	import { getVersion } from '@tauri-apps/api/app';
+	import Button from './Button.svelte';
 
 	let { open = $bindable(false) } = $props();
 
@@ -12,6 +17,18 @@
 	let error = $state('');
 	let success = $state('');
 	let appVersion = $state('');
+	let betaBusy = $state<'enable' | 'disable' | null>(null);
+	let betaMessage = $state<{ text: string; error?: boolean } | null>(null);
+	let betaRequestId = 0;
+	const dialogId = $props.id();
+	const betaHintId = `${dialogId}-beta-hints`;
+
+	const registrationPending = $derived(registration.state === 'checking' || registration.state === 'unknown');
+	const registeredRole = $derived(registration.state === 'registered' ? registration.role : '');
+	const canToggleBeta = $derived(registeredRole === 'user' || registeredRole === 'beta');
+	const needsAlias = $derived(registration.state === 'unregistered');
+	const onBetaBuild = $derived(appVersion.includes('-beta.'));
+	const releaseVersion = $derived(appVersion.split('-')[0]);
 
 	$effect(() => {
 		if (open) {
@@ -20,14 +37,78 @@
 			success = '';
 			submitting = false;
 			shortId = store.status?.device_id?.slice(0, 8) ?? '??';
-			getVersion()
-				.then(v => { appVersion = v; })
-				.catch(() => {});
 			// The tester opens this after being told about a promote. The store's
 			// next scheduled ask may be half an hour out — so ask it to refresh.
 			void refreshEntitlements();
 		}
 	});
+
+	$effect(() => {
+		if (!open) return;
+		betaMessage = null;
+		appVersion = '';
+		let active = true;
+		getVersion()
+			.then(v => { if (active) appVersion = v; })
+			.catch(() => {});
+		return () => {
+			active = false;
+			betaRequestId++;
+		};
+	});
+
+	async function toggleBeta() {
+		if (betaBusy || !canToggleBeta) return;
+
+		const preRole = registeredRole;
+		const enable = preRole === 'user';
+		const resetGeneration = getEntitlementsResetGeneration();
+		const requestId = ++betaRequestId;
+		const canShowResult = () => open && requestId === betaRequestId
+			&& resetGeneration === getEntitlementsResetGeneration();
+
+		betaBusy = enable ? 'enable' : 'disable';
+		betaMessage = null;
+		const result = await setDeviceBeta(enable);
+		betaBusy = null;
+		if (resetGeneration !== getEntitlementsResetGeneration()) return;
+
+		if (!result.ok) {
+			if (canShowResult()) betaMessage = { text: betaError(result), error: true };
+			if (result.status === 409 || result.status === 403) void refreshEntitlements();
+			return;
+		}
+
+		applySelfSetRole(result.body, preRole);
+		if (!enable) {
+			if (canShowResult()) betaMessage = { text: 'Beta disabled.' };
+			return;
+		}
+
+		const update = await checkForUpdates();
+		if (!canShowResult()) return;
+		switch (update.kind) {
+			case 'offered':
+				betaMessage = { text: `Beta enabled. Update v${update.version} is available in Settings.` };
+				break;
+			case 'none':
+				betaMessage = { text: 'Beta enabled. No newer beta build yet.' };
+				break;
+			case 'failed':
+				betaMessage = { text: 'Beta enabled. Update check failed; the app retries within 30 min.' };
+				break;
+		}
+	}
+
+	function betaError(result: { status: number; error: string; errorFromBody?: boolean }): string {
+		switch (result.status) {
+			case 0: return 'Server unreachable. Try again.';
+			case 403: return 'This device can’t change its channel.';
+			case 404: return 'This server doesn’t offer self-serve beta yet.';
+			case 409: return 'This role is set by the operator; it can’t be changed here.';
+			default: return result.errorFromBody ? result.error : `Server returned ${result.status}`;
+		}
+	}
 
 	async function identify() {
 		const trimmed = alias.trim();
@@ -88,7 +169,8 @@
 	function handleKeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
 			open = false;
-		} else if (e.key === 'Enter' && !submitting) {
+		} else if (e.key === 'Enter' && !submitting && e.target instanceof Element
+			&& !e.target.closest('.beta button')) {
 			identify();
 		}
 	}
@@ -126,6 +208,51 @@
 						Not registered on the server yet
 					{:else}
 						Server unreachable — registration unknown
+					{/if}
+				</div>
+
+				<div class="beta">
+					<div class="beta-row">
+						<span class="label">Channel</span>
+						<span class="channel">{registrationPending ? '—' : entitlements.channel}</span>
+						{#if canToggleBeta || needsAlias}
+							<Button
+								type="button"
+								disabled={needsAlias || betaBusy !== null}
+								title={needsAlias ? 'Not registered' : undefined}
+								aria-busy={betaBusy !== null ? 'true' : undefined}
+								aria-describedby={betaHintId}
+								onclick={toggleBeta}
+							>
+								{betaBusy === 'enable' ? 'Enabling…' : betaBusy === 'disable' ? 'Disabling…' : registeredRole === 'beta' ? 'Disable beta' : 'Enable beta'}
+							</Button>
+						{:else if registeredRole === 'editor' || registeredRole === 'admin'}
+							<span class="included">Beta included with role {registeredRole}</span>
+						{:else if !registrationPending}
+							<span class="included">Channel set by the operator.</span>
+						{/if}
+					</div>
+					{#if canToggleBeta || needsAlias}
+						<div id={betaHintId}>
+							{#if needsAlias}
+								<div class="hint">Register this device to join beta: set an alias below.</div>
+							{:else if registeredRole === 'beta'}
+								<div class="hint">
+									Hides beta tools and stops beta updates.
+									{#if onBetaBuild}This build stays until a newer stable ships; to leave sooner, install stable by hand.{/if}
+								</div>
+							{:else}
+								{#if onBetaBuild}
+									<div class="hint">You are on a beta build; stable {releaseVersion} will replace it. To leave sooner, install stable by hand.</div>
+								{/if}
+								<div class="hint warn">⚠ Beta builds may be unstable. Beta tools show at once, then the app checks for a beta update.</div>
+							{/if}
+						</div>
+					{/if}
+					{#if betaMessage}
+						<div class="message" class:error={betaMessage.error} class:success={!betaMessage.error} role={betaMessage.error ? 'alert' : 'status'}>
+							{betaMessage.text}
+						</div>
 					{/if}
 				</div>
 
@@ -246,6 +373,38 @@
 		color: var(--success);
 	}
 
+	.beta {
+		display: grid;
+		gap: 4px;
+	}
+
+	.beta-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 24px;
+	}
+
+	.channel {
+		margin-inline-end: auto;
+		font-size: 12px;
+		color: var(--text);
+	}
+
+	.included {
+		font-size: 12px;
+		color: var(--text-muted);
+	}
+
+	.beta :global(button:focus-visible) {
+		outline: 1px solid var(--color-lab-blue);
+		outline-offset: 2px;
+	}
+
+	.beta :global(button[aria-busy="true"]) {
+		opacity: 1;
+	}
+
 	.field {
 		display: flex;
 		flex-direction: column;
@@ -276,6 +435,10 @@
 	.hint {
 		font-size: 11px;
 		color: var(--text-muted);
+	}
+
+	.hint.warn {
+		color: var(--warning);
 	}
 
 	.message {
