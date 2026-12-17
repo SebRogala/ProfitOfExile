@@ -482,6 +482,48 @@ mod tests {
         MercVocab::load().expect("the compiled-in vocabulary parses")
     }
 
+    mod keep_critical {
+        use super::*;
+        use std::{collections::BTreeSet, fs};
+
+        const GOLDEN: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../internal/mercenary/testdata/families.golden"
+        );
+        const UPDATE_ENV: &str = "MERC_FAMILIES_UPDATE";
+
+        // keep:critical — silent: a family unknown to the server makes it reject every upload of it.
+        #[test]
+        fn support_families_match_the_committed_golden() {
+            let vocab = vocab();
+            let families: BTreeSet<_> = vocab
+                .by_role(MercRole::Support)
+                .map(|stat| stat.family.as_str())
+                .collect();
+            let mut derived = String::new();
+            for family in families {
+                derived.push_str(family);
+                derived.push('\n');
+            }
+
+            if std::env::var(UPDATE_ENV).as_deref() == Ok("1") {
+                let temp = format!("{GOLDEN}.tmp");
+                fs::write(&temp, &derived).expect("write the family golden");
+                fs::rename(&temp, GOLDEN).expect("replace the family golden");
+                eprintln!("Regenerated {GOLDEN}");
+                return;
+            }
+
+            let committed = fs::read_to_string(GOLDEN).unwrap_or_else(|err| {
+                panic!("Read {GOLDEN}: {err}. Regenerate with {UPDATE_ENV}=1")
+            });
+            assert_eq!(
+                derived, committed,
+                "Support family golden differs. Regenerate with {UPDATE_ENV}=1"
+            );
+        }
+    }
+
     fn t() -> Thresholds {
         default_thresholds()
     }

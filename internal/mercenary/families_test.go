@@ -147,6 +147,35 @@ func TestKnownFamilies_MatchTheShippedVocabularyFixture(t *testing.T) {
 	}
 }
 
+// keep:critical — silent: the server rejects every upload of a family missing from its set.
+func TestKnownFamilies_KeepCritical_MatchTheRustFamilyGolden(t *testing.T) {
+	raw, err := os.ReadFile("testdata/families.golden")
+	if err != nil {
+		t.Fatalf("read the Rust family golden: %v", err)
+	}
+	want := make(map[string]struct{})
+	for _, family := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
+		want[family] = struct{}{}
+	}
+
+	var missing, extra []string
+	for family := range want {
+		if _, ok := knownFamilies[family]; !ok {
+			missing = append(missing, family)
+		}
+	}
+	for family := range knownFamilies {
+		if _, ok := want[family]; !ok {
+			extra = append(extra, family)
+		}
+	}
+	sort.Strings(missing)
+	sort.Strings(extra)
+	if len(missing) > 0 || len(extra) > 0 {
+		t.Errorf("knownFamilies differs from the Rust family golden: missing %q, extra %q", missing, extra)
+	}
+}
+
 // The count is asserted separately so a drift failure names the size change
 // before it names 153 individual strings.
 func TestKnownFamilies_CountMatchesTheFixture(t *testing.T) {
