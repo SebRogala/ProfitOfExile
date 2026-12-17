@@ -274,8 +274,6 @@ type tradeSubmitter interface {
 
 type tradeGemNameChecker func(context.Context, league.Scope, string) (bool, error)
 
-// The server query builder accepts decimal level[/quality], without the c
-// suffix used by corrupted snapshot markets. Retain level-only legacy aliases.
 var tradeVariantPattern = regexp.MustCompile(`^[1-9][0-9]?(?:/(?:0|[1-9][0-9]?))?c?$`)
 
 // KnownTradeGem uses the OCR dictionary as a positive cache only: it excludes

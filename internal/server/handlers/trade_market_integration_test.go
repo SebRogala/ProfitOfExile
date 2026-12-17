@@ -38,7 +38,7 @@ func TestKeepRegression_DedicationTradeMarketsStaySeparate(t *testing.T) {
 	router, cache := tradeMarketLookupRouter(t, scope, upstream, repo)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	writer := &submitWriter{jobs: make(chan *trade.TradeLookupResult, 1), cfg: defaultSubmitWriterConfig}
+	writer := &submitWriter{jobs: make(chan *trade.TradeLookupResult, 2), cfg: defaultSubmitWriterConfig}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -69,15 +69,19 @@ func TestKeepRegression_DedicationTradeMarketsStaySeparate(t *testing.T) {
 	postTradeMarket(t, router, "/api/trade/lookup",
 		tradeLookupRequest{Gem: tradeMarketTestGem, Variant: "21/20", CacheOnly: true}, http.StatusNoContent)
 
-	assertTradeMarketResult(t, lookupTradeMarket(t, router, tradeLookupRequest{
+	bare := lookupTradeMarket(t, router, tradeLookupRequest{
 		Gem: tradeMarketTestGem, Variant: "21/20", Force: true,
-	}), "21/20", nil)
+	})
+	assertTradeMarketResult(t, bare, "21/20", nil)
 	assertTradeMarketResult(t, lookupTradeMarket(t, router, tradeLookupRequest{
 		Gem: tradeMarketTestGem, Variant: "21/20", CacheOnly: true,
 	}), "21/20", nil)
 	assertTradeMarketResult(t, lookupTradeMarket(t, router, tradeLookupRequest{
 		Gem: tradeMarketTestGem, Variant: "21/20c", CacheOnly: true,
 	}), "21/20c", wantPrices)
+
+	submitted.FetchedAt = bare.FetchedAt
+	postTradeMarket(t, router, "/api/trade/submit", submitted, http.StatusNoContent)
 
 	pollCtx, stopPoll := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stopPoll()
@@ -90,14 +94,14 @@ func TestKeepRegression_DedicationTradeMarketsStaySeparate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read persisted trade markets: %v", err)
 		}
-		if len(rows) == 2 {
+		if len(rows) == 2 && rows[0].FetchedAt.Equal(rows[1].FetchedAt) {
 			assertTradeMarketResult(t, rows[0], "21/20", nil)
 			assertTradeMarketResult(t, rows[1], "21/20c", wantPrices)
 			break
 		}
 		select {
 		case <-pollCtx.Done():
-			t.Fatalf("persisted trade markets = %+v, want both 21/20 and 21/20c", rows)
+			t.Fatalf("persisted trade markets = %+v, want both 21/20 and 21/20c at the same timestamp", rows)
 		case <-ticker.C:
 		}
 	}
@@ -123,18 +127,20 @@ type tradeMarketSearchFilters struct {
 	Corrupted struct {
 		Option string `json:"option"`
 	} `json:"corrupted"`
-	Level   tradeMarketBounds `json:"gem_level"`
-	Quality tradeMarketBounds `json:"quality"`
+	Level   tradeMarketBounds  `json:"gem_level"`
+	Quality *tradeMarketBounds `json:"quality"`
 }
 
 func TestKeepHappy_CorruptedTradeLookupSearchesExactVariant(t *testing.T) {
+	prices := map[int]float64{0: 73, 20: 91, 23: 137}
 	cases := []struct {
 		variant string
 		quality int
-		price   float64
 	}{
-		{"21/20c", 20, 91},
-		{"21/23c", 23, 137},
+		{"21c", 0},
+		{"21/0c", 0},
+		{"21/20c", 20},
+		{"21/23c", 23},
 	}
 	searches := make(chan tradeMarketSearchFilters, len(cases))
 	upstream := http.NewServeMux()
@@ -159,19 +165,17 @@ func TestKeepHappy_CorruptedTradeLookupSearchesExactVariant(t *testing.T) {
 			http.Error(w, "unexpected extra search", http.StatusBadRequest)
 			return
 		}
-		for _, tc := range cases {
-			if filters.Corrupted.Option == "true" && filters.Level == (tradeMarketBounds{21, 21}) &&
-				filters.Quality == (tradeMarketBounds{tc.quality, tc.quality}) {
-				fmt.Fprintf(w, `{"id":"quality-%d","result":["listing-%d"],"total":1}`, tc.quality, tc.quality)
-				return
-			}
+		if quality := filters.Quality; filters.Corrupted.Option == "true" && filters.Level == (tradeMarketBounds{21, 21}) &&
+			quality != nil && quality.Min == quality.Max && prices[quality.Min] > 0 {
+			fmt.Fprintf(w, `{"id":"quality-%d","result":["listing-%d"],"total":1}`, quality.Min, quality.Min)
+			return
 		}
 		fmt.Fprint(w, `{"id":"wrong-market","result":[],"total":0}`)
 	})
-	for _, tc := range cases {
-		upstream.HandleFunc(fmt.Sprintf("GET /api/trade/fetch/listing-%d", tc.quality), func(w http.ResponseWriter, _ *http.Request) {
+	for quality, price := range prices {
+		upstream.HandleFunc(fmt.Sprintf("GET /api/trade/fetch/listing-%d", quality), func(w http.ResponseWriter, _ *http.Request) {
 			fmt.Fprintf(w, `{"result":[{"listing":{"price":{"amount":%g,"currency":"chaos"}},"item":{"corrupted":true,"properties":[{"name":"Level","values":[["21",0]]},{"name":"Quality","values":[["+%d%%",0]]}]}}]}`,
-				tc.price, tc.quality)
+				price, quality)
 		})
 	}
 	router, _ := tradeMarketLookupRouter(t, league.Historical("trade-market-search-fixture"), upstream, nil)
@@ -181,13 +185,13 @@ func TestKeepHappy_CorruptedTradeLookupSearchesExactVariant(t *testing.T) {
 			select {
 			case filters := <-searches:
 				if filters.Corrupted.Option != "true" || filters.Level != (tradeMarketBounds{21, 21}) ||
-					filters.Quality != (tradeMarketBounds{tc.quality, tc.quality}) {
+					filters.Quality == nil || *filters.Quality != (tradeMarketBounds{tc.quality, tc.quality}) {
 					t.Errorf("search filters = %+v, want corrupted true, level 21, quality %d (exact bounds)", filters, tc.quality)
 				}
 			default:
 				t.Error("cache miss sent no search request")
 			}
-			assertTradeMarketResult(t, got, tc.variant, []resolve.Money{{Amount: tc.price, Currency: "chaos"}})
+			assertTradeMarketResult(t, got, tc.variant, []resolve.Money{{Amount: prices[tc.quality], Currency: "chaos"}})
 		})
 	}
 }

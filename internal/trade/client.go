@@ -129,6 +129,7 @@ type tradeFetchProperty struct {
 
 // Search performs a trade search for the given gem name and variant.
 // Variants are "level/quality" or "level", with an optional "c" for corrupted gems.
+// Corrupted level-only variants search at exactly 0% quality.
 //
 // Uses the website-internal API at pathofexile.com/api/trade/search (not the
 // official developer API). Returns up to 10,000 result IDs sorted by price asc.
@@ -146,9 +147,7 @@ func (c *Client) Search(ctx context.Context, gem, variant string) (*SearchRespon
 		filters := map[string]interface{}{
 			"corrupted": map[string]interface{}{"option": "true"},
 			"gem_level": map[string]interface{}{"min": gemLevel, "max": gemLevel},
-		}
-		if strings.Contains(numericVariant, "/") {
-			filters["quality"] = map[string]interface{}{"min": gemQuality, "max": gemQuality}
+			"quality":   map[string]interface{}{"min": gemQuality, "max": gemQuality},
 		}
 		body, err = marshalGemSearchQuery(gem, filters)
 	} else {
@@ -309,9 +308,8 @@ func parseVariant(variant string) (int, int) {
 //
 //	misc_filters:
 //	  gem_level    — {min, max} for exact level match
-//	  quality      — {min, max} for quality range. Bare variants filter only at 20.
-//	                 Corrupted variants pin any explicitly supplied quality.
-//	  corrupted    — "true" or "false", matching the variant suffix
+//	  quality      — {min, max} for exactly 20% quality when requested
+//	  corrupted    — "false" excludes corrupted gems
 //
 //	type_filters:
 //	  category     — "gem" restricts to skill/support gems only
