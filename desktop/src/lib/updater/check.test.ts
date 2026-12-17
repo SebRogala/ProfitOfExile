@@ -94,7 +94,7 @@ describe('checkForUpdate on a stable device', () => {
 });
 
 describe('checkForUpdate with a proxy setting', () => {
-	it('passes the proxy in effect to the stable check', async () => {
+	it('keep:critical: the proxied stable check cannot silently offer a rollback', async () => {
 		vi.mocked(getProxySettings).mockResolvedValue({
 			saved: 'http://127.0.0.1:8080',
 			inEffect: 'socks5://127.0.0.1:1080',
@@ -103,14 +103,16 @@ describe('checkForUpdate with a proxy setting', () => {
 			updaterProxy: 'socks5h://127.0.0.1:1080',
 			blocked: ''
 		});
-		vi.mocked(check).mockResolvedValue(null);
+		const older = asUpdate(stableOffer('0.11.5'));
+		vi.mocked(check).mockImplementation(async (options) => options?.allowDowngrades ? older : null);
 
-		await checkForUpdate();
+		expect(await checkForUpdate()).toBeNull();
 
-		expect(check).toHaveBeenCalledWith({ proxy: 'socks5h://127.0.0.1:1080' });
+		expect(vi.mocked(check).mock.calls).toEqual([[{ proxy: 'socks5h://127.0.0.1:1080' }]]);
+		expect(invoke).not.toHaveBeenCalled();
 	});
 
-	it('calls the stable check without options when no proxy is in effect', async () => {
+	it('keep:critical: the direct stable check cannot silently offer a rollback', async () => {
 		vi.mocked(getProxySettings).mockResolvedValue({
 			saved: 'http://127.0.0.1:8080',
 			inEffect: '',
@@ -119,26 +121,29 @@ describe('checkForUpdate with a proxy setting', () => {
 			updaterProxy: '',
 			blocked: ''
 		});
-		vi.mocked(check).mockResolvedValue(null);
+		const older = asUpdate(stableOffer('0.11.5'));
+		vi.mocked(check).mockImplementation(async (options) => options?.allowDowngrades ? older : null);
 
-		await checkForUpdate();
+		expect(await checkForUpdate()).toBeNull();
 
-		expect(check).toHaveBeenCalledWith();
+		expect(vi.mocked(check).mock.calls).toEqual([[]]);
+		expect(invoke).not.toHaveBeenCalled();
 	});
 });
 
 describe('checkForUpdate while the proxy is blocked', () => {
 	const blocked = { saved: 'ftp://p:21', inEffect: '', savedTrade: true, tradeInEffect: true, updaterProxy: '', blocked: 'R' };
 
-	it('refuses the stable check while the proxy is blocked', async () => {
+	it('keep:critical: a blocked proxy prevents silent direct requests to the stable manifest', async () => {
 		vi.mocked(getProxySettings).mockResolvedValue(blocked);
 		vi.mocked(check).mockResolvedValue(null);
 
 		await expect(checkForUpdate()).rejects.toThrow('R');
 		expect(check).not.toHaveBeenCalled();
+		expect(invoke).not.toHaveBeenCalled();
 	});
 
-	it('refuses both beta arms while the proxy is blocked', async () => {
+	it('keep:critical: a blocked proxy prevents silent direct requests to either beta-channel manifest', async () => {
 		entitlements.channel = 'beta';
 		vi.mocked(getProxySettings).mockResolvedValue(blocked);
 		vi.mocked(check).mockResolvedValue(null);
@@ -155,15 +160,25 @@ describe('checkForUpdate on a beta device', () => {
 		entitlements.channel = 'beta';
 	});
 
-	it('asks the rolling beta manifest through the Rust endpoint override', async () => {
-		vi.mocked(check).mockResolvedValue(null);
+	const proxy = 'socks5h://127.0.0.1:1080';
+	it.each([
+		{ route: 'direct', updaterProxy: '', args: [] },
+		{ route: 'proxied', updaterProxy: proxy, args: [{ proxy }] }
+	])('keep:critical: the $route beta-channel check cannot silently offer a stable rollback', async ({ updaterProxy, args }) => {
+		vi.mocked(getProxySettings).mockResolvedValue({
+			saved: updaterProxy, inEffect: updaterProxy, savedTrade: true,
+			tradeInEffect: true, updaterProxy, blocked: ''
+		});
+		const older = asUpdate(stableOffer('0.11.5'));
+		vi.mocked(check).mockImplementation(async (options) => options?.allowDowngrades ? older : null);
 		vi.mocked(invoke).mockResolvedValue(null);
 
-		await checkForUpdate();
+		expect(await checkForUpdate()).toBeNull();
 
-		expect(invoke).toHaveBeenCalledWith('check_update_from_endpoint', {
+		expect(vi.mocked(check).mock.calls).toEqual([args]);
+		expect(vi.mocked(invoke).mock.calls).toEqual([['check_update_from_endpoint', {
 			endpoint: BETA_MANIFEST_URL
-		});
+		}]]);
 	});
 
 	it('offers the beta build when it is the higher version', async () => {

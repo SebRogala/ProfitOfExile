@@ -5,6 +5,8 @@
  * call it records is an IPC write the page sent.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getVersion } from '@tauri-apps/api/app';
+import { check, type Update } from '@tauri-apps/plugin-updater';
 
 const ipc = vi.hoisted(() => ({
 	calls: [] as [string, unknown][],
@@ -13,6 +15,7 @@ const ipc = vi.hoisted(() => ({
 }));
 /** What the page asked the editor and preview windows to open. */
 const overlays = vi.hoisted(() => ({ editorOpens: [] as (string | null)[], previews: [] as string[] }));
+const updates = vi.hoisted(() => ({ useNativeCheck: false }));
 
 /** What the stubbed Rust answers the page's mount reads with; everything else answers null. */
 const ANSWERS: Record<string, unknown> = {
@@ -30,7 +33,8 @@ vi.mock('@tauri-apps/api/core', () => ({
 	})
 }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
-vi.mock('@tauri-apps/api/app', () => ({ getVersion: async () => '0.0.0-test' }));
+vi.mock('@tauri-apps/api/app', () => ({ getVersion: vi.fn(async () => '0.0.0-test') }));
+vi.mock('@tauri-apps/plugin-updater', () => ({ check: vi.fn() }));
 vi.mock('@tauri-apps/api/window', () => ({
 	availableMonitors: async () => [],
 	currentMonitor: async () => null,
@@ -73,7 +77,7 @@ vi.mock('$lib/updater/settings-update.svelte', async () => {
 	return {
 		...actual,
 		createSettingsUpdateController: (snapshot: Parameters<typeof actual.createSettingsUpdateController>[0]) =>
-			actual.createSettingsUpdateController(snapshot, {
+			actual.createSettingsUpdateController(snapshot, updates.useNativeCheck ? undefined : {
 				checkForUpdate: async () => null,
 				relaunch: async () => {}
 			})
@@ -630,4 +634,66 @@ describe('SettingsPage Overlay Positions', () => {
 		const headings = [...(section('Overlay Positions')?.querySelectorAll('h3.group-heading') ?? [])].map(squash);
 		expect(headings).toEqual(['Lab', 'Merc', 'Temple', 'Read prompt']);
 	});
+});
+
+it('keep:critical: background and Settings checks never silently offer an older stable build', async () => {
+	const { initStatusStore, store } = await import('$lib/stores/status.svelte');
+	const { registration, resetEntitlements } = await import('$lib/stores/entitlements.svelte');
+	const { serverBase } = await import('$lib/stores/server-base.svelte');
+	const server = 'https://server.example.test';
+	const running = '0.12.0-beta.2';
+	const older = { version: '0.11.5', close: vi.fn(async () => {}) } as unknown as Update;
+	const me = { role: 'user', alias: 'Synthetic rig', channel: 'stable', features: [] };
+	const fetchAtBoundary = vi.fn<typeof fetch>(async (url) => {
+		if (url === `${server}/api/device/me`) return new Response(JSON.stringify(me));
+		if (url === `${server}/api/currency-exchange/divine-rate`) {
+			return new Response(JSON.stringify({ divineChaosRate: null, priceHour: null, warm: false }));
+		}
+		throw new Error(`Unexpected request: ${String(url)}`);
+	});
+
+	updates.useNativeCheck = true;
+	vi.mocked(getVersion).mockResolvedValue(running);
+	vi.mocked(check).mockImplementation(async (options) => options?.allowDowngrades === true ? older : null);
+	vi.stubGlobal('fetch', fetchAtBoundary);
+	vi.useFakeTimers();
+	serverBase.url = server;
+	ipc.handlers.get_status = () => ({ device_id: 'synthetic-device', app_version: running });
+	ipc.handlers.get_logs = () => [];
+	let stopStatus: (() => void) | undefined;
+
+	try {
+		stopStatus = await initStatusStore();
+		await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(1));
+		expect(registration).toMatchObject({ state: 'registered', role: 'user', alias: me.alias });
+		expect(vi.mocked(check).mock.calls).toEqual([[]]);
+		expect(store).toMatchObject({ updateAvailable: false, updateVersion: '' });
+
+		await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
+		await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(2));
+		expect(vi.mocked(check).mock.calls).toEqual([[], []]);
+		expect(store).toMatchObject({ updateAvailable: false, updateVersion: '' });
+
+		app = mount(SettingsPage, { target: document.body });
+		await settle();
+		const row = labelled('About', 'Updates');
+		press(row, 'Check for Updates');
+		await vi.waitFor(() => expect(squash(row)).toContain('You are on the latest version.'));
+		expect(vi.mocked(check).mock.calls).toEqual([[], [], []]);
+		expect(buttonIn(row, 'Install & Restart')).toBeUndefined();
+	} finally {
+		stopStatus?.();
+		if (app) await unmount(app);
+		app = null;
+		resetEntitlements();
+		serverBase.url = null;
+		store.status = null;
+		ipc.handlers = {};
+		vi.clearAllTimers();
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+		vi.mocked(check).mockReset();
+		vi.mocked(getVersion).mockReset();
+		updates.useNativeCheck = false;
+	}
 });

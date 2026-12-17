@@ -3,7 +3,8 @@ import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
-import { check } from '@tauri-apps/plugin-updater';
+import { relaunch } from '@tauri-apps/plugin-process';
+import { check, type DownloadEvent, type Update } from '@tauri-apps/plugin-updater';
 import { entitlements, refreshEntitlements, registration, resetEntitlements } from '$lib/stores/entitlements.svelte';
 import { serverBase } from '$lib/stores/server-base.svelte';
 import { store, type AppStatus } from '$lib/stores/status.svelte';
@@ -13,6 +14,7 @@ import IdentifyDialog from './IdentifyDialog.svelte';
 
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: vi.fn(async () => '0.12.0-beta.2') }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: vi.fn(async () => {}) }));
 vi.mock('@tauri-apps/plugin-updater', () => ({
 	check: vi.fn(),
 	Update: class {
@@ -26,16 +28,35 @@ const server = 'https://server.example.test';
 const deviceId = 'synthetic-device';
 const running = '0.12.0-beta.2';
 const offered = '0.12.0-beta.3';
+const olderStable = '0.11.5';
 const alias = 'Test rig';
 const user = { role: 'user', alias, channel: 'stable', features: ['temple'] };
 const beta = { role: 'beta', alias, channel: 'beta', features: ['temple', 'merc', 'beta'] };
 const editor = { ...beta, role: 'editor' };
 const transportMessage = 'Server unreachable. Try again.';
 const manualInstall = 'You are on a beta build; stable 0.12.0 will replace it. To leave sooner, install stable by hand.';
+const stableSettingsWarning = 'Settings changed in the beta may be lost or reset to defaults.';
 const fetchAtBoundary = vi.fn<typeof fetch>();
 const components: ReturnType<typeof mount>[] = [];
 let me: () => Promise<Response>;
 let toggle: (request: RequestInit | undefined) => Promise<Response>;
+let updaterProxy: string;
+let blockedProxy: string;
+
+function stableOffer(version = olderStable) {
+	const update = {
+		version,
+		close: vi.fn(async () => {}),
+		downloadAndInstall: vi.fn(async (_progress?: (event: DownloadEvent) => void) => {})
+	};
+	return { ...update, handle: update as unknown as Update };
+}
+
+function serveStable(...offers: Promise<Update | null>[]) {
+	vi.mocked(check).mockImplementation(async (options) => options?.allowDowngrades === true
+		? (offers.shift() ?? null)
+		: null);
+}
 
 function reply(body: unknown, status = 200): Promise<Response> {
 	return Promise.resolve(new Response(JSON.stringify(body), { status }));
@@ -92,9 +113,11 @@ beforeEach(() => {
 	vi.resetAllMocks();
 	vi.mocked(getVersion).mockResolvedValue(running);
 	vi.mocked(check).mockResolvedValue(null);
+	updaterProxy = '';
+	blockedProxy = '';
 	vi.mocked(invoke).mockImplementation(async (command) => {
 		if (command === 'get_proxy_settings') {
-			return { saved: '', inEffect: '', savedTrade: true, tradeInEffect: true, updaterProxy: '', blocked: '' };
+			return { saved: '', inEffect: '', savedTrade: true, tradeInEffect: true, updaterProxy, blocked: blockedProxy };
 		}
 		if (command === 'check_update_from_endpoint') return { version: offered };
 		throw new Error(`Unexpected native command: ${command}`);
@@ -133,7 +156,8 @@ describe('Identify Device beta access', () => {
 		const enable = requireButton('Enable beta');
 		expectChannel('stable');
 		expect(document.body.textContent).not.toContain('Beta tools fixture');
-		expect(check).not.toHaveBeenCalled();
+		const normalChecks = () => vi.mocked(check).mock.calls.filter(([options]) => !options?.allowDowngrades);
+		expect(normalChecks()).toEqual([]);
 
 		enable.click();
 		await expectText(`Beta enabled. Update v${offered} is available in Settings.`);
@@ -143,12 +167,13 @@ describe('Identify Device beta access', () => {
 		expect(entitlements.channel).toBe('beta');
 		expect(document.body.textContent).toContain('Beta tools fixture');
 		expect(requests('me')).toHaveLength(1);
-		expect(vi.mocked(check).mock.calls).toEqual([[]]);
+		expect(normalChecks()).toEqual([[]]);
 		const nativeCalls = vi.mocked(invoke).mock.calls;
 		const betaCheck = nativeCalls.findIndex(([command]) => command === 'check_update_from_endpoint');
 		expect(nativeCalls[betaCheck]).toEqual(['check_update_from_endpoint', { endpoint: BETA_MANIFEST_URL }]);
 		const postedAt = fetchAtBoundary.mock.invocationCallOrder[1];
-		expect(vi.mocked(check).mock.invocationCallOrder[0]).toBeGreaterThan(postedAt);
+		const normalCheck = vi.mocked(check).mock.calls.findIndex(([options]) => !options?.allowDowngrades);
+		expect(vi.mocked(check).mock.invocationCallOrder[normalCheck]).toBeGreaterThan(postedAt);
 		expect(vi.mocked(invoke).mock.invocationCallOrder[betaCheck]).toBeGreaterThan(postedAt);
 
 		requireButton('Disable beta').click();
@@ -172,6 +197,8 @@ describe('Identify Device beta access', () => {
 		expect(requireButton('Disable beta').disabled).toBe(false);
 		await expectText('Hides beta tools and stops beta updates.');
 		expect(document.body.textContent?.includes('This build stays until a newer stable ships; to leave sooner, install stable by hand.')).toBe(betaHint);
+		expect(check).not.toHaveBeenCalled();
+		expect(button('Install stable')).toBeUndefined();
 	});
 
 	it.each([
@@ -205,6 +232,8 @@ describe('Identify Device beta access', () => {
 			expectChannel('—');
 			expect(button('Enable beta')).toBeUndefined();
 			expect(button('Disable beta')).toBeUndefined();
+			expect(button('Install stable')).toBeUndefined();
+			expect(check).not.toHaveBeenCalled();
 		} finally {
 			me = () => reply(user);
 			release(await me());
@@ -270,5 +299,155 @@ describe('Identify Device beta access', () => {
 		enable.focus();
 		enable.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 		expect(requests('identify')).toEqual([]);
+	});
+});
+
+describe('Identify Device stable downgrade', () => {
+	it('keep:happy: installs the older stable offer through the explicit dialog action', async () => {
+		const display = stableOffer();
+		const install = stableOffer();
+		let finish!: () => void;
+		const download = new Promise<void>((resolve) => { finish = resolve; });
+		install.downloadAndInstall.mockImplementation(async (progress) => {
+			progress?.({ event: 'Started', data: { contentLength: 4096 } });
+			progress?.({ event: 'Progress', data: { chunkLength: 2048 } });
+			await download;
+		});
+		serveStable(Promise.resolve(display.handle), Promise.resolve(install.handle));
+		await openDialog();
+
+		try {
+			await expectText(`v${olderStable}`);
+			await expectText('Optional downgrade: installs this older stable build, then the app restarts.');
+			await expectText(stableSettingsWarning);
+			await expectText(`You are on beta build ${running}; stable 0.12.0 replaces it when it ships.`);
+			expect(document.body.textContent).not.toContain(manualInstall);
+			expect(vi.mocked(check).mock.calls).toEqual([[{ allowDowngrades: true }]]);
+			expect(display.downloadAndInstall).not.toHaveBeenCalled();
+			expect(relaunch).not.toHaveBeenCalled();
+
+			requireButton('Install stable').click();
+			await expectText('Downloading… (2KB). The app restarts when done.');
+			const busy = requireButton('Installing…');
+			expect(busy.disabled).toBe(true);
+			expect(busy.getAttribute('aria-busy')).toBe('true');
+			expect(requireButton('Enable beta').disabled).toBe(true);
+			expect(requireButton('Cancel').disabled).toBe(false);
+			expect(vi.mocked(check).mock.calls).toEqual([
+				[{ allowDowngrades: true }], [{ allowDowngrades: true }]
+			]);
+			expect(display.downloadAndInstall).not.toHaveBeenCalled();
+			expect(relaunch).not.toHaveBeenCalled();
+
+			finish();
+			await vi.waitFor(() => expect(relaunch).toHaveBeenCalledTimes(1));
+		} finally {
+			finish();
+		}
+	});
+
+	it('keep:happy: disabling beta reveals the stable offer in the open dialog', async () => {
+		me = () => reply(beta);
+		toggle = () => reply(user);
+		const display = stableOffer();
+		serveStable(Promise.resolve(display.handle));
+		await openDialog();
+		await expectText('This build stays until a newer stable ships; to leave sooner, install stable by hand.');
+		expect(button('Install stable')).toBeUndefined();
+		expect(check).not.toHaveBeenCalled();
+
+		requireButton('Disable beta').click();
+
+		await expectText('Beta disabled.');
+		await expectText(`v${olderStable}`);
+		expect(requireButton('Install stable').disabled).toBe(false);
+		expectBetaRequests(false);
+	});
+
+	it('keep:happy: a landed unregistered user can view the proxied offer until closing the dialog', async () => {
+		me = () => reply({ ...user, alias: null });
+		updaterProxy = 'socks5h://127.0.0.1:1080';
+		const display = stableOffer();
+		serveStable(Promise.resolve(display.handle));
+		await openDialog('unregistered');
+
+		await expectText(`v${olderStable}`);
+		expect(requireButton('Install stable').disabled).toBe(false);
+		expect(vi.mocked(check).mock.calls).toEqual([[{ allowDowngrades: true, proxy: updaterProxy }]]);
+		requireButton('Cancel').click();
+		await vi.waitFor(() => expect(display.close).toHaveBeenCalledTimes(1));
+	});
+
+	it('keep:happy: closing before the manifest responds releases the late display handle', async () => {
+		const display = stableOffer();
+		let resolveOffer!: (offer: Update) => void;
+		serveStable(new Promise<Update>((resolve) => { resolveOffer = resolve; }));
+		await openDialog();
+		try {
+			await vi.waitFor(() => expect(check).toHaveBeenCalledWith({ allowDowngrades: true }));
+			await expectText(manualInstall);
+			expect(button('Install stable')).toBeUndefined();
+			requireButton('Cancel').click();
+		} finally {
+			resolveOffer(display.handle);
+		}
+		await vi.waitFor(() => expect(display.close).toHaveBeenCalledTimes(1));
+		expect(button('Install stable')).toBeUndefined();
+	});
+
+	it.each(['0.12.0', '0.11.5-beta.1'])('keep:happy: rejects and closes a %s downgrade offer', async (version) => {
+		const display = stableOffer(version);
+		serveStable(Promise.resolve(display.handle));
+		await openDialog();
+
+		await vi.waitFor(() => expect(display.close).toHaveBeenCalledTimes(1));
+		await expectText(manualInstall);
+		expect(button('Install stable')).toBeUndefined();
+	});
+
+	it.each([
+		{ scenario: 'a stable running build', grant: user, version: '0.12.0', text: 'Beta builds may be unstable.' },
+		{ scenario: 'the beta channel', grant: { ...user, channel: 'beta' }, version: running, text: 'Beta builds may be unstable.' },
+		{ scenario: 'an operator-managed role', grant: { ...user, role: 'editor' }, version: running, text: 'Beta included with role editor' }
+	])('keep:happy: withholds the downgrade check for $scenario', async ({ grant, version, text }) => {
+		me = () => reply(grant);
+		vi.mocked(getVersion).mockResolvedValue(version);
+		serveStable(Promise.resolve(stableOffer().handle));
+		await openDialog();
+		await expectText(text);
+		expect(check).not.toHaveBeenCalled();
+		expect(button('Install stable')).toBeUndefined();
+	});
+
+	it('keep:happy: a blocked proxy leaves the manual hint without contacting the manifest', async () => {
+		blockedProxy = 'Synthetic proxy rejection';
+		serveStable(Promise.resolve(stableOffer().handle));
+		await openDialog();
+		await expectText(manualInstall);
+		expect(check).not.toHaveBeenCalled();
+		expect(button('Install stable')).toBeUndefined();
+	});
+
+	it.each([
+		{ scenario: 'a failed download', reason: 'Synthetic download failure', missing: false },
+		{ scenario: 'a vanished offer', reason: 'Stable build no longer offered', missing: true }
+	])('keep:happy: Retry installs through the same action after $scenario', async ({ reason, missing }) => {
+		const display = stableOffer();
+		const failed = stableOffer();
+		failed.downloadAndInstall.mockRejectedValue(new Error(reason));
+		const retry = stableOffer();
+		serveStable(Promise.resolve(display.handle), Promise.resolve(missing ? null : failed.handle), Promise.resolve(retry.handle));
+		await openDialog();
+		await expectText(`v${olderStable}`);
+
+		requireButton('Install stable').click();
+
+		await expectText(`⚠ Install failed: ${reason}. You stay on this beta build.`);
+		expect(relaunch).not.toHaveBeenCalled();
+		expect(requireButton('Enable beta').disabled).toBe(false);
+		expect(document.body.textContent).toContain(stableSettingsWarning);
+		requireButton('Retry').click();
+		await vi.waitFor(() => expect(relaunch).toHaveBeenCalledTimes(1));
+		expect(retry.downloadAndInstall).toHaveBeenCalledTimes(1);
 	});
 });
