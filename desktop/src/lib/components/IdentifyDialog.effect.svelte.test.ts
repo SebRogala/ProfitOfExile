@@ -368,6 +368,44 @@ describe('Identify Device stable downgrade', () => {
 		});
 	});
 
+	it('keep:regression: reopening after a settled install failure shows a fresh stable offer', async () => {
+		const display = stableOffer();
+		const install = stableOffer();
+		const reopened = stableOffer(replacementVersion);
+		install.downloadAndInstall.mockRejectedValue(new Error(downloadFailure));
+		serveStable(Promise.resolve(display.handle), Promise.resolve(install.handle), Promise.resolve(reopened.handle));
+		const props = $state({ open: true });
+		components.push(mount(IdentifyDialog, { target: document.body, props }));
+		flushSync();
+
+		await expectText(`v${olderStable}`);
+		requireButton('Install stable').click();
+		await expectText(`⚠ Install failed: ${downloadFailure}. You stay on this beta build.`);
+		expect(check).toHaveBeenCalledTimes(2);
+
+		requireButton('Cancel').click();
+		flushSync();
+		expect(document.querySelector('.dialog')).toBeNull();
+		props.open = false;
+		flushSync();
+		props.open = true;
+		flushSync();
+
+		await vi.waitFor(() => expect({
+			stableChecks: vi.mocked(check).mock.calls.filter(([options]) => options?.allowDowngrades).length,
+			freshVersionShown: document.querySelector('.downgrade')?.textContent?.includes(`v${replacementVersion}`),
+			installButtonShown: !!button('Install stable'),
+			retryButtonShown: !!button('Retry'),
+			staleErrorShown: document.body.textContent?.includes('⚠ Install failed')
+		}).toEqual({
+			stableChecks: 3,
+			freshVersionShown: true,
+			installButtonShown: true,
+			retryButtonShown: false,
+			staleErrorShown: false
+		}));
+	});
+
 	it('keep:happy: installs the older stable offer through the explicit dialog action', async () => {
 		const display = stableOffer();
 		const install = stableOffer();
