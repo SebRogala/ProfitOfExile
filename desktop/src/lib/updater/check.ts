@@ -120,9 +120,9 @@ export function canCheckStableDowngrade(): boolean {
 		&& entitlements.channel === 'stable';
 }
 
-export async function checkStableDowngrade(): Promise<Update | null> {
+export async function checkStableDowngrade(runningVersion?: string): Promise<Update | null> {
 	if (!canCheckStableDowngrade()) return null;
-	const current = await getVersion();
+	const current = runningVersion ?? await getVersion();
 	if (!prereleaseBaseVersion(current) || !canCheckStableDowngrade()) return null;
 
 	const proxy = await getProxySettings();

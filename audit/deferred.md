@@ -27,3 +27,10 @@
 - **Recommendation:** For AC-2 and approved states 2a/2b, invalidate the prior channel's published offer when Disable switches channels and prevent its outstanding checks from publishing. Continue releasing any returned update handle. Verify Enable with a deferred manifest reply, Disable, then release the reply and check that the beta offer stays absent.
 - **Reason:** not-reproduced-below-floor
 - **Evidence:** Observed: commit a168b011 adds updateOfferGeneration and invalidateUpdateOffer() (status.svelte.ts:~186-198); checkForUpdates captures startedIn and publishes via setUpdateOffer only `if (startedIn === updateOfferGeneration)`, returning kind none otherwise. IdentifyDialog.svelte:82-84 calls invalidateUpdateOffer() when the channel changes after applySelfSetRole, so a published beta offer is cleared on Disable and an in-flight Enable check cannot publish afterwards. Inferred (not executed): no test for the deferred-reply scenario was inspected; severity unchanged.
+
+## POE-548 WI-3 — F-7 (low) `desktop/src/lib/pages/SettingsPage.effect.svelte.test.ts:639`
+
+- **Original finding:** Observed (AC-6): the mandated integration test joins two independent entry points. Inferred mutations: enabling downgrades only in the status poll breaks lines 668–676, while enabling them only via the Settings controller breaks lines 681–686. Deferred: WI-3 step 1 explicitly requires one combined integration scenario.
+- **Recommendation:** Retain the combined scenario under WI-3 step 1. Revisit the single-behavior test rule only if the approved plan changes.
+- **Reason:** not-reproduced-below-floor
+- **Evidence:** Observed (read): the test at :639-690 combines the background poll and Settings entry points, but the bound brief WI-3 step 1 mandates 'one `keep:critical` integration scenario' for AC-6 covering both. The finding itself says 'Deferred: WI-3 step 1 explicitly requires one combined integration scenario' and recommends retaining it. The plan requires the combination, so it is not a defect. Severity unchanged (low).

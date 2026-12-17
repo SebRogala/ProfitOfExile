@@ -75,17 +75,14 @@
 
 		let active = true;
 		let displayOffer: Update | null = null;
-		void checkStableDowngrade().then((offer) => {
+		void checkStableDowngrade(appVersion).then((offer) => {
 			if (!offer) return;
 			if (!active || !open || !downgradeEligible) {
 				void discardUpdateOffer(offer);
 				return;
 			}
 			displayOffer = offer;
-			stableUpdate = createSettingsUpdateController(
-				{ updateAvailable: true, updateVersion: offer.version },
-				{ checkForUpdate: recheckStableDowngrade, relaunch }
-			);
+			stableUpdate = stableInstallController(offer.version);
 		}).catch(() => {});
 
 		return () => {
@@ -94,15 +91,26 @@
 		};
 	});
 
-	async function recheckStableDowngrade(): Promise<Update> {
+	function stableInstallController(version: string): StableUpdateController {
+		return createSettingsUpdateController(
+			{ updateAvailable: true, updateVersion: version },
+			{ checkForUpdate: () => recheckStableDowngrade(version), relaunch }
+		);
+	}
+
+	async function recheckStableDowngrade(version: string): Promise<Update> {
 		const offer = await checkStableDowngrade();
-		if (!offer) throw new Error('Stable build no longer offered');
-		return offer;
+		if (offer?.version === version) return offer;
+		await discardUpdateOffer(offer);
+		throw new Error('Stable build no longer offered');
 	}
 
 	async function installStable() {
 		if (!stableOffer || installingStable || betaBusy) return;
-		const controller = stableOffer;
+		const controller = stableOffer.status === 'error'
+			? stableInstallController(stableOffer.version)
+			: stableOffer;
+		stableUpdate = controller;
 		installingStable = controller;
 		await controller.installUpdate();
 		if (controller.status === 'error') installingStable = null;
