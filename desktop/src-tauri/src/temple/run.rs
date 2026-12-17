@@ -1759,6 +1759,7 @@ mod tests {
                 warnings: Vec::new(),
                 forced_kill: false,
                 priority: None,
+                door_reason: None,
             }),
             mode: Some("chase".to_string()),
             ..TempleSlice::default()
