@@ -17,7 +17,7 @@ export async function fetchRecentListings(gem: string, variant: string): Promise
 	const response = await fetch(`${base}/trade/lookup`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ gem, variant: variant.replace(/c$/, ''), force: false, cacheOnly: true })
+		body: JSON.stringify({ gem, variant, force: false, cacheOnly: true })
 	});
 	if (response.status === 204) return null;
 	if (response.status !== 200) throw new Error(`Trade lookup failed: ${response.status}`);
@@ -27,7 +27,7 @@ export async function fetchRecentListings(gem: string, variant: string): Promise
 export async function refreshRecentListings(gem: string, variant: string): Promise<TradeLookupResult> {
 	return invoke<TradeLookupResult>('trade_lookup', {
 		gem,
-		variant: variant.replace(/c$/, ''),
+		variant,
 		divineRate: currentDivineRate() ?? undefined,
 		mode: variant.endsWith('c') ? 'dedication' : undefined
 	});

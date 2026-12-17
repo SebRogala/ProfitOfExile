@@ -10,6 +10,10 @@ import { createLeagueReadGuard } from './league-fence';
 import { MERCURE_REFETCH_DEBOUNCE_MS, MERCURE_REFETCH_JITTER_MS } from '$lib/stores/mercure.svelte';
 
 interface Selection { variant: string; mode: string; divineRate: number }
+function tradeMarketVariant({ variant, mode }: Selection): string {
+	return mode === 'dedication' ? `${variant}c` : variant;
+}
+
 interface OverlayPayload {
 	results: CompareGem[];
 	tradeData: Record<string, TradeLookupResult | null>;
@@ -131,13 +135,15 @@ export function createComparatorController(dependencies: ComparatorDependencies)
 		const request = (tradeGeneration[gem] ?? 0) + 1;
 		tradeGeneration[gem] = request;
 		const selection = dependencies.selection();
+		const variant = tradeMarketVariant(selection);
 		const current = () => !disposed && mine === generation && tradeGeneration[gem] === request;
 		nativeEventProvenance.generation ??= ssot.leagueGeneration;
 		state.tradeLoading[gem] = true; state.tradeError[gem] = false; delete state.tradeErrorMsg[gem];
 		pushOverlay();
 		try {
-			const result = await dependencies.trade(gem, selection);
-			if (!current() || result.league !== ssot.league || result.variant !== dependencies.selection().variant) return;
+			const result = await dependencies.trade(gem, { ...selection, variant });
+			if (!current() || result.league !== ssot.league || result.variant !== variant ||
+				variant !== tradeMarketVariant(dependencies.selection())) return;
 			state.tradeData[gem] = result;
 			state.tradeError[gem] = false;
 			delete state.tradeErrorMsg[gem];

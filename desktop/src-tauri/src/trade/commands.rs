@@ -71,7 +71,7 @@ pub(crate) fn retry_after_delay(header: Option<&str>) -> std::time::Duration {
 /// Direct trade API lookup against GGG from the desktop app.
 /// Each user has their own IP → own rate limits (no shared server bottleneck).
 /// Accepts optional divine rate for chaos normalization of divine-priced listings.
-/// When mode is "dedication", the query targets corrupted 21/23 skill gems.
+/// A suffixed variant or Dedication mode targets corrupted 21/20 or 21/23 skill gems.
 #[tauri::command]
 pub(crate) async fn trade_lookup(
     gem: String,

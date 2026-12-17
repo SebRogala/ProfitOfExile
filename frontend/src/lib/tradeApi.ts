@@ -99,7 +99,7 @@ export async function lookupTrade(gem: string, variant: string, force = false, c
 }
 
 export async function fetchRecentListings(gem: string, variant: string): Promise<TradeLookupResult | null> {
-	return (await lookupTrade(gem, variant.replace(/c$/, ''), false, true)).immediate;
+	return (await lookupTrade(gem, variant, false, true)).immediate;
 }
 
 /**

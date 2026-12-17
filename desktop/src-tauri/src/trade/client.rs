@@ -12,6 +12,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -336,7 +337,14 @@ impl TradeApiClient {
         dedication: bool,
         emit: impl Fn(TradeQueueEvent),
     ) -> Result<TradeLookupResult, String> {
-        let query_body = super::query::build_search_query_with_mode(gem_name, variant, dedication);
+        let suffixed = variant.ends_with('c');
+        let variant = if dedication && !suffixed {
+            Cow::Owned(format!("{variant}c"))
+        } else {
+            Cow::Borrowed(variant)
+        };
+        let dedication = dedication || suffixed;
+        let query_body = super::query::build_search_query_with_mode(gem_name, &variant, dedication);
 
         // `lookup_query` logs the shared `label` only; the variant is gem-path
         // detail, so it is logged here rather than widening `label` (which is
@@ -369,7 +377,7 @@ impl TradeApiClient {
 
         Ok(build_result(
             gem_name,
-            variant,
+            &variant,
             &raw.league,
             &raw.query_id,
             raw.total as i32,

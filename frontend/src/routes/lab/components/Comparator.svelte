@@ -163,6 +163,7 @@
 	}
 
 	let variant = $state('20/20');
+	let tradeMarketVariant = $derived(isDedication ? `${variant}c` : variant);
 	let searchQuery = $state('');
 	let suggestions = $state<string[]>([]);
 	let selectedGems = $state<string[]>([]);
@@ -226,30 +227,30 @@
 	 *  Uses a generation counter so cancelled requests don't overwrite current state. */
 	async function fetchTradeData(gem: string, force = false) {
 		const generation = requestGeneration;
-		const requestedVariant = variant;
+		const requestedVariant = tradeMarketVariant;
 		const gen = (tradeGeneration[gem] || 0) + 1;
 		tradeGeneration[gem] = gen;
 		tradeLoading[gem] = { loading: true };
 		const isStale = () => disposed || requestGeneration !== generation || tradeGeneration[gem] !== gen;
+		const matchesMarket = (data: TradeLookupResult) => data.league === league && data.variant === requestedVariant;
 
 		try {
 			const { immediate, requestId } = await lookupTrade(gem, requestedVariant, force);
 			if (isStale()) return;
 			if (immediate) {
-				if (immediate.league !== league) { tradeLoading[gem] = { loading: false }; return; }
-				tradeData[gem] = immediate;
+				if (matchesMarket(immediate)) tradeData[gem] = immediate;
 				tradeLoading[gem] = { loading: false };
 			} else if (requestId) {
 				let resolved = false;
 				const unsub = registerTradeListener(requestId, {
 					onWait: (s) => { if (!isStale()) tradeLoading[gem] = { loading: true, waitSeconds: s }; },
-					onReady: (data) => { resolved = true; if (!isStale()) { if (data.league === league && data.variant === requestedVariant) tradeData[gem] = data; tradeLoading[gem] = { loading: false }; } unsub(); },
+					onReady: (data) => { resolved = true; if (!isStale()) { if (matchesMarket(data)) tradeData[gem] = data; tradeLoading[gem] = { loading: false }; } unsub(); },
 					onError: () => { resolved = true; if (!isStale()) tradeLoading[gem] = { loading: false }; unsub(); },
 				});
 				tradeListeners.add(unsub);
 				// Polling fallback when Mercure SSE isn't connected
 				pollTradeResult(gem, requestedVariant).then((data) => {
-					if (!resolved && !isStale() && data && data.league === league) {
+					if (!resolved && !isStale() && data && matchesMarket(data)) {
 						resolved = true;
 						tradeData[gem] = data;
 						tradeLoading[gem] = { loading: false };
@@ -272,10 +273,11 @@
 	async function fetchTradeCacheOnly(gem: string) {
 		const generation = requestGeneration;
 		const inLeague = leagueReads.capture();
-		const requestedVariant = variant;
+		const requestedVariant = tradeMarketVariant;
 		try {
 			const { immediate } = await lookupTrade(gem, requestedVariant, false, true);
-			if (!disposed && generation === requestGeneration && immediate !== null && inLeague(immediate)) {
+			if (!disposed && generation === requestGeneration && immediate !== null &&
+				immediate.variant === requestedVariant && inLeague(immediate)) {
 				tradeData[gem] = immediate;
 			}
 		} catch (err) {

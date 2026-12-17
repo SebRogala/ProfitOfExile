@@ -9,9 +9,9 @@ fn build_search_query(gem: &str, variant: &str) -> serde_json::Value {
 /// field reference (type vs term, securable, collapse, etc.).
 ///
 /// When `dedication` is true, the query targets the corrupted gems of the
-/// requested variant (21/23 or 21/20):
-/// - Removes `corrupted: false` (both variants imply corrupted)
-/// - Sets `gem_level` from the variant's level and pins `quality` to it exactly.
+/// requested variant (21/23c or 21/20c):
+/// - Requires `corrupted: true`.
+/// - Sets the level floor and pins quality to the requested value.
 ///   Quality is exact rather than a minimum because 21/20 and 21/23 are separate
 ///   markets: a minimum would price the cheaper pool off the dearer one's listings.
 /// - Uses `gem.activegem` category (skills only, no supports)
@@ -20,9 +20,8 @@ pub fn build_search_query_with_mode(gem: &str, variant: &str, dedication: bool) 
     let (gem_level, gem_quality) = parse_variant(variant);
 
     let misc_filters = if dedication {
-        // Dedication mode: no corrupted:false filter (these variants are corrupted
-        // by definition), level from the variant and its exact quality.
         serde_json::json!({
+            "corrupted": {"option": "true"},
             "gem_level": {"min": gem_level},
             "quality": {"min": gem_quality, "max": gem_quality}
         })
