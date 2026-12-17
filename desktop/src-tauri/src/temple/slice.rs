@@ -38,6 +38,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use super::advisor::rules::Reason;
 use super::advisor::{self, Advice, MapAction, Warning};
 use super::anchor::AnchorCalibration;
 use super::doors::Confidence;
@@ -674,6 +675,9 @@ pub struct AdviceView {
     /// `serde(default)` for the same reason its two neighbours carry one.
     #[serde(default)]
     pub recommended_exit: Option<ExitLabelView>,
+    /// The reason the top recommendation opens no doors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub door_reason: Option<String>,
     /// `"continue"` or `"leaveMap"`. R5's verdict for the top recommendation —
     /// as prominent as the kill when it says leave.
     pub map_action: String,
@@ -1519,6 +1523,20 @@ fn recommended_exit(
 pub(crate) const R5_WITHHELD: bool = true;
 
 fn advice_view(advice: &Advice, exit: Option<ExitLabelView>) -> AdviceView {
+    let door_reason = advice
+        .recommendations
+        .first()
+        .filter(|top| top.option.doors.is_empty())
+        .and_then(|top| {
+            top.reasons.iter().find(|reason| {
+                matches!(
+                    reason,
+                    Reason::RuDeclined { .. } | Reason::ZeroKey | Reason::NoUsableDoor
+                )
+            })
+        })
+        .map(Reason::describe);
+
     AdviceView {
         recommendations: advice
             .recommendations
@@ -1552,6 +1570,7 @@ fn advice_view(advice: &Advice, exit: Option<ExitLabelView>) -> AdviceView {
             reason: door.describe(),
         }),
         recommended_exit: exit,
+        door_reason,
         map_action: match advice.map_action {
             MapAction::LeaveMap if !R5_WITHHELD => "leaveMap".to_string(),
             MapAction::LeaveMap | MapAction::Continue => "continue".to_string(),
