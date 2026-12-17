@@ -528,9 +528,13 @@ export async function setDeviceBeta(beta: boolean): Promise<DeviceBetaResult> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), 15_000);
 	try {
+		const headers: Record<string, string> = { 'content-type': 'application/json' };
+		for (const [name, value] of Object.entries(deviceHeaders())) {
+			headers[name.toLowerCase()] = value;
+		}
 		const response = await fetch(`${base}/device/beta`, {
 			method: 'POST',
-			headers: { ...deviceHeaders(), 'Content-Type': 'application/json' },
+			headers,
 			body: JSON.stringify({ beta }),
 			signal: controller.signal,
 		});
