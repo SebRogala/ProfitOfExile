@@ -496,7 +496,7 @@ func TestGate_FailedLookupAllowsNextStaleKeyRefresh(t *testing.T) {
 			lastSuccessfulAt := g.now().Add(-2 * time.Hour)
 			lastSuccess := &TradeLookupResult{Gem: "Arc", Variant: "20/20", Total: 1,
 				PriceFloor: 42, MedianTop10: 42, FetchedAt: lastSuccessfulAt,
-				Listings: []TradeListingDetail{{ChaosPrice: 42}}}
+				Listings: []TradeListingDetail{{Price: 42, Currency: "chaos", ChaosPrice: 42}}}
 			g.cache.Set(failedKey, lastSuccess)
 			g.cache.Set(nextKey, &TradeLookupResult{Gem: "Spark", Variant: "20/20", FetchedAt: g.now().Add(-time.Hour)})
 			if key, ok := g.cache.OldestStale(5*time.Minute, nil); !ok || key != failedKey {

@@ -532,7 +532,7 @@ func TestTradeSubmit_KnownNameReachesCacheAndPersistence(t *testing.T) {
 			})
 			w := submitValidationRequest(t, handler, trade.TradeLookupResult{
 				League: "Mirage", Gem: gem, Variant: "20/20", Total: 1, PriceFloor: 42, FetchedAt: now.Add(-time.Minute),
-				Listings: []trade.TradeListingDetail{{ChaosPrice: 42}},
+				Listings: []trade.TradeListingDetail{{Price: 42, Currency: "chaos", ChaosPrice: 42}},
 			})
 			cached, ok := cache.Get(trade.CacheKey(gem, "20/20"))
 			if w.Code != http.StatusNoContent || !ok || cached.PriceFloor != 42 || cached.MedianTop3 != 42 || !cached.FetchedAt.Equal(now.Add(-time.Minute)) {
