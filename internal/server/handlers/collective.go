@@ -816,11 +816,7 @@ func buildCompareRows(results []lab.CompareResult, tradeCache *trade.TradeCache,
 
 		// Enrich with cached trade data when available.
 		if tradeCache != nil {
-			variant := cr.Variant
-			if dedication {
-				variant = strings.TrimSuffix(variant, "c")
-			}
-			if tradeResult, ok := tradeCache.For(scope).Get(trade.CacheKey(cr.TransfiguredName, variant)); ok && (!dedication || allListingsCorrupted(tradeResult)) {
+			if tradeResult, ok := tradeCache.For(scope).Get(trade.CacheKey(cr.TransfiguredName, cr.Variant)); ok && (!dedication || allListingsCorrupted(tradeResult)) {
 				rw.Trade = tradeResult
 			}
 		}

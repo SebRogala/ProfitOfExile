@@ -116,14 +116,11 @@ the widget to replace its trade map and recompute the displayed quote. Go cache
 admission derives the field from normalized listings too, so database-warmed and
 older contributed results need no persisted field or schema change.
 
-Normal Rust and Go gem searches exclude corrupted items. Native Dedication
-searches omit that filter and request level ≥21 with exact variant quality.
-Dedication compare rows read the cache under the variant without the trailing
-`c`. They attach a result only when it has at least one listing and every
-listing is corrupted. This excludes server-made `corrupted:false` lookups
-stored under the same key. No builder combines these listing sets. Submitted results accept listing corruption flags
-as supplied, however, so the shared cache does not guarantee homogeneous flags.
-POE-302 adds no corruption filter.
+Normal Rust and Go gem searches exclude corrupted items. The Go search uses
+`corrupted: true`, exact level, and exact quality when supplied for suffixed
+variants. Dedication compare reads the row's variant, including its trailing
+`c`, from the shared cache. It attaches a result only when it has listings and
+every listing is corrupted. This guard checks listing flags supplied by clients.
 
 ### Seller concentration
 
@@ -246,11 +243,9 @@ variant is separate from its name. The handler imports lab and trade; trade does
 not import lab, preserving the ADR-008 package direction.
 
 Variant syntax is decimal level `1`–`99`, optionally followed by `/` and quality
-`0`–`99`, without leading zeros. Level-only aliases such as `1`, `4` and `20`
-remain valid alongside `1/0`, `1/20`, `20/0` and `20/20`. The `c` suffix used by
-corrupted snapshot variants (`21/20c`, for example) is not accepted: the current
-server query parser does not implement it. Name membership does not change the
-query builder's existing corruption behavior.
+`0`–`99`, without leading zeros. A single trailing lowercase `c` identifies the
+corrupted market, as in `21/20c`. The cache and stored lookups use the supplied
+variant, so `21/20c` and `21/20` have separate entries.
 
 A cold, empty or missing dictionary, or a missing membership checker, permits
 names through so startup does not disable all live lookups. The limiter and

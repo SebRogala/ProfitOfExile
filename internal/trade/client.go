@@ -128,7 +128,7 @@ type tradeFetchProperty struct {
 }
 
 // Search performs a trade search for the given gem name and variant.
-// Variant format is "level/quality" (e.g., "20/20") or just "level" (e.g., "20").
+// Variants are "level/quality" or "level", with an optional "c" for corrupted gems.
 //
 // Uses the website-internal API at pathofexile.com/api/trade/search (not the
 // official developer API). Returns up to 10,000 result IDs sorted by price asc.
@@ -138,8 +138,22 @@ type tradeFetchProperty struct {
 // Both must be called to get usable data. The queryID from Search is required
 // for Fetch.
 func (c *Client) Search(ctx context.Context, gem, variant string) (*SearchResponse, http.Header, error) {
-	gemLevel, gemQuality := parseVariant(variant)
-	body, err := buildSearchQuery(gem, gemLevel, gemQuality)
+	numericVariant, corrupted := strings.CutSuffix(variant, "c")
+	gemLevel, gemQuality := parseVariant(numericVariant)
+	var body []byte
+	var err error
+	if corrupted {
+		filters := map[string]interface{}{
+			"corrupted": map[string]interface{}{"option": "true"},
+			"gem_level": map[string]interface{}{"min": gemLevel, "max": gemLevel},
+		}
+		if strings.Contains(numericVariant, "/") {
+			filters["quality"] = map[string]interface{}{"min": gemQuality, "max": gemQuality}
+		}
+		body, err = marshalGemSearchQuery(gem, filters)
+	} else {
+		body, err = buildSearchQuery(gem, gemLevel, gemQuality)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("build search query: %w", err)
 	}
@@ -266,8 +280,7 @@ func (c *Client) Fetch(ctx context.Context, queryID string, ids []string) ([]Tra
 }
 
 // parseVariant splits a variant string like "20/20" into level and quality.
-// Returns (level, quality). If quality part is missing (e.g., "20"), quality
-// defaults to 0 (meaning 0-19% range in the search query).
+// A level-only variant has no quality component and returns zero for quality.
 func parseVariant(variant string) (int, int) {
 	parts := strings.SplitN(variant, "/", 2)
 	level, _ := strconv.Atoi(parts[0])
@@ -296,9 +309,9 @@ func parseVariant(variant string) (int, int) {
 //
 //	misc_filters:
 //	  gem_level    — {min, max} for exact level match
-//	  quality      — {min, max} for quality range. Our variant "0" quality means "any
-//	                 quality below 20" (0-19), while "20" means exact 20.
-//	  corrupted    — "false" = exclude corrupted gems
+//	  quality      — {min, max} for quality range. Bare variants filter only at 20.
+//	                 Corrupted variants pin any explicitly supplied quality.
+//	  corrupted    — "true" or "false", matching the variant suffix
 //
 //	type_filters:
 //	  category     — "gem" restricts to skill/support gems only
@@ -329,7 +342,10 @@ func buildSearchQuery(gem string, gemLevel, gemQuality int) ([]byte, error) {
 		miscFilters["quality"] = map[string]interface{}{"min": 20, "max": 20}
 	}
 	// quality 0 or unspecified: no filter applied
+	return marshalGemSearchQuery(gem, miscFilters)
+}
 
+func marshalGemSearchQuery(gem string, miscFilters map[string]interface{}) ([]byte, error) {
 	// GGG trade API uses ASCII gem names — poe.ninja stores Unicode diacritics
 	// (e.g., "Maelström" vs "Maelstrom"). Confirmed: search with ö returns 0,
 	// search with o returns 35 results. Normalize before querying.
