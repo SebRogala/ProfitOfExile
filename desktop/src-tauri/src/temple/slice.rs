@@ -2669,6 +2669,68 @@ mod tests {
         assert_eq!(exit.name, "Chamber of Iron");
     }
 
+    mod door_reason_wire {
+        mod keep_happy {
+            use super::super::*;
+            use crate::temple::advisor::rules::Reason;
+
+            #[test]
+            fn the_projection_publishes_only_the_top_empty_moves_door_reason() {
+                let layout = layout(Some(Slot::C1), &[], &[]);
+                let rooms = board_rooms(&[(Slot::C1, "Chasm"), (Slot::C2, "Chamber of Iron")]);
+                let panel = panel("Chasm", Some(6), Vec::new());
+                let cases = [
+                    (
+                        "RU declined",
+                        &[][..],
+                        Some(Reason::RuDeclined { slot: Slot::C1 }),
+                    ),
+                    ("zero key", &[], Some(Reason::ZeroKey)),
+                    ("no usable door", &[], Some(Reason::NoUsableDoor)),
+                    ("opening move", &[(Slot::C1, Slot::C2)], Some(Reason::ZeroKey)),
+                    ("lower-ranked reason only", &[], None),
+                ];
+
+                for (name, doors, reason) in cases {
+                    let expected = reason
+                        .as_ref()
+                        .filter(|_| doors.is_empty())
+                        .map(|reason| serde_json::Value::String(reason.describe()));
+                    let mut advice = advice_opening(doors, None);
+                    advice.recommendations[0].reasons.push(Reason::ExpectedValue);
+                    advice.recommendations[0].reasons.extend(reason);
+                    let mut lower = advice_opening(&[], None).recommendations.remove(0);
+                    lower.reasons.push(Reason::RuDeclined { slot: Slot::C2 });
+                    advice.recommendations.push(lower);
+
+                    let slice = project(
+                        &read(&layout, &rooms, &panel, None, Some(&advice), &valued()),
+                        None,
+                    );
+                    let wire = serde_json::to_value(slice).expect("serialises");
+                    let advice_wire = wire["advice"].as_object().expect("projected advice object");
+
+                    assert_eq!(advice_wire.get("doorReason"), expected.as_ref(), "{name}");
+
+                    let mut legacy_advice = advice_wire.clone();
+                    legacy_advice.remove("doorReason");
+                    let legacy_wire = serde_json::Value::Object(legacy_advice);
+                    let decoded: AdviceView = serde_json::from_value(legacy_wire.clone())
+                        .expect("legacy advice without doorReason decodes");
+                    assert_eq!(
+                        serde_json::to_value(decoded).expect("serialises"),
+                        legacy_wire,
+                        "{name}: legacy advice round trip"
+                    );
+                }
+
+                let slice = project(&read(&layout, &rooms, &panel, None, None, &valued()), None);
+                let wire = serde_json::to_value(slice).expect("serialises");
+                assert_eq!(wire.get("advice"), Some(&serde_json::Value::Null));
+            }
+        }
+    }
+
     /// A door that does not touch the room the player is in has no far end, so
     /// it has no name. Fails if the projection picks an endpoint by position
     /// (`ends().0`) instead of by which one is NOT the current room — which on
