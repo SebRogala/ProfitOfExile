@@ -4,10 +4,36 @@ mod keep_critical {
     use serde_json::Value;
 
     use crate::trade::{
+        policy::{parse_policy, POLICY_JSON},
         query::build_search_query_with_mode,
-        signals::build_result,
-        types::{SellerCounts, TradeListingDetail},
+        signals::{build_result, classify_seller_concentration},
+        types::{SellerConcentration, SellerCounts, TradeListingDetail},
     };
+
+    // A hard-coded threshold silently ignores changes to the shipped policy.
+    #[test]
+    fn normal_seller_threshold_changes_classification() {
+        let shipped = parse_policy(POLICY_JSON).expect("parse shipped trade policy");
+        let mut fields: Value = serde_json::from_str(POLICY_JSON).expect("decode shipped policy");
+        fields["normalMinSellers"] = Value::from(9);
+        let modified =
+            parse_policy(&fields.to_string()).expect("parse policy with raised threshold");
+
+        let sellers = SellerCounts {
+            unique: 8,
+            top_listings: 1,
+        };
+        assert_eq!(
+            classify_seller_concentration(&shipped, 8, sellers),
+            SellerConcentration::Normal,
+            "shipped threshold for eight distinct sellers"
+        );
+        assert_eq!(
+            classify_seller_concentration(&modified, 8, sellers),
+            SellerConcentration::Concentrated,
+            "raised threshold for eight distinct sellers"
+        );
+    }
 
     #[derive(Deserialize)]
     struct Vectors {

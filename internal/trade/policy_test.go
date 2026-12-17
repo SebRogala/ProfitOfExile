@@ -10,6 +10,40 @@ import (
 	"time"
 )
 
+// Keep critical: a hard-coded threshold silently ignores changes to the shipped policy.
+func TestKeepCritical_TradePolicyNormalSellerThreshold(t *testing.T) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(policyJSON, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["normalMinSellers"] = json.RawMessage("9")
+	modified, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const listingCount = 8
+	sellers := SellerCounts{Unique: 8, TopListings: 1}
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want string
+	}{
+		{name: "shipped threshold", data: policyJSON, want: "NORMAL"},
+		{name: "raised threshold", data: modified, want: "CONCENTRATED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := parsePolicy(tc.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := classifySellerConcentration(parsed, listingCount, sellers); got != tc.want {
+				t.Errorf("seller concentration for eight distinct sellers = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // Keep critical: an absent or stale desktop copy silently splits the shipped policy.
 func TestKeepCritical_TradePolicyDesktopCopyMatchesSource(t *testing.T) {
 	const desktopCopy = "../../desktop/src-tauri/trade-policy.json"
