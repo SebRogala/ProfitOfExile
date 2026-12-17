@@ -179,7 +179,7 @@ pub fn convenience_door(
         }
         let doors = BTreeSet::from([edge]);
         let with_door = rules::applied(board, position, architect, &doors);
-        if rules::ru_violation(board, &with_door, &doors).is_some() {
+        if rules::ru_violation(board, &with_door, position, &doors).is_some() {
             continue;
         }
         let after = Walks::measure(&with_door.adjacency(), &wanted);

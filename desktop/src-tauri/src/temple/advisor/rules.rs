@@ -887,7 +887,7 @@ pub fn evaluate_rules(
     }
 
     // -- RU ---------------------------------------------------------------
-    let ru = ru_violation(board, &after, doors);
+    let ru = ru_violation(board, &after, position, doors);
     if let Some(reason) = &ru {
         reasons.push(reason.clone());
     }
@@ -992,7 +992,7 @@ fn empty_set_reason(
     let mut declined: Option<Slot> = None;
     for set in &spendable {
         let after = applied(board, position, architect, set);
-        let Some(Reason::Ru { slot, .. }) = ru_violation(board, &after, set) else {
+        let Some(Reason::Ru { slot, .. }) = ru_violation(board, &after, position, set) else {
             // One clean corridor exists, so opening nothing is a ranking, not a
             // reason. RD is what puts it last.
             return None;
@@ -1028,12 +1028,13 @@ pub(super) fn applied(
 /// The upgrade line picks `k` random targets from its connected neighbours, so
 /// a specific target's odds are `min(1, k / degree)`. Below `k` connections
 /// every neighbour is hit and a new door is free; at or above `k` a new door
-/// turns a certainty into a lottery. Case 5 is the whole rule: Poison Garden
+/// turns a certainty into a lottery. In Case 5, Poison Garden
 /// changes to Sanctum of Unity II with exactly two connected neighbours, so
 /// **do not open a third door**.
 pub(super) fn ru_violation(
     before: &BoardState,
     after: &BoardState,
+    position: Slot,
     doors: &BTreeSet<Edge>,
 ) -> Option<Reason> {
     if doors.is_empty() {
@@ -1041,6 +1042,11 @@ pub(super) fn ru_violation(
     }
     let before_open = before.adjacency();
     let after_open = after.adjacency();
+    if !mask_holds(component(&before_open, Slot::ENTRANCE), position.index())
+        && mask_holds(component(&after_open, Slot::ENTRANCE), position.index())
+    {
+        return None;
+    }
     let neighbours = neighbour_masks();
     for &slot in &Slot::ALL {
         if after.line(slot) != Some(&Line::Upgrade) {
