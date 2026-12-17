@@ -313,7 +313,7 @@
 	module={TEMPLE_WINDOW_LABEL}
 	defaultsFor={doorDefaults}
 >
-	{#snippet content(spec, configMode)}
+	{#snippet content(spec, configMode, height)}
 		{#if spec.id === 'temple.door'}
 			<WidgetActions widget={spec.id} actions={{ 'hot-probe': hotProbe }} />
 		{/if}
@@ -329,6 +329,8 @@
 				offer={chosen}
 				{offers}
 				warning={doorWarning(temple.layout)}
+				doorReason={temple.advice?.doorReason ?? null}
+				settledHeight={height ?? spec.defaults.h}
 			/>
 			{#if debugProbe && door.diamond}
 				<button class="probe" data-hot data-action="hot-probe">hot-rect probe</button>

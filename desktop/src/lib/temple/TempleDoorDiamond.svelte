@@ -90,7 +90,9 @@
 		exit,
 		offer,
 		offers,
-		warning
+		warning,
+		doorReason = null,
+		settledHeight
 	}: {
 		/** The room's shape, its seals and the two icon spots, as Rust
 		 *  published them — or null when there is no room to draw yet (the
@@ -129,6 +131,8 @@
 		 *  NOWHERE, this is the only thing left saying the shape may be wrong,
 		 *  which is why it is still here. */
 		warning: string | null;
+		doorReason?: string | null;
+		settledHeight?: number;
 	} = $props();
 
 	const geometry = $derived(
@@ -136,6 +140,7 @@
 	);
 	const drawn = $derived(geometry ? geometry.seals.filter(sealVisible) : []);
 	const glyphs = $derived(diamond ? killGlyphs(diamond, offer, offers) : []);
+	const showReason = $derived(doorReason !== null && suggested.length === 0);
 
 	/**
 	 * The two kill marks, in the room's own units, centred on the origin.
@@ -170,80 +175,89 @@
 {#if geometry || reading}
 	<div class="door panel">
 		{#if geometry}
-			{#if room}
-				<p class="room">{room}</p>
-			{/if}
-			<!-- The positioning context for the exit label, and nothing else. The label
-			     is pinned INSIDE the shape's own box so it moves with the seal at any
-			     widget size and costs the widget no height — see `ExitLabelPlacement`,
-			     which is the whole of why it cannot leave the footprint. -->
-			<div class="stage">
-				{#if exit && geometry.exitLabel}
-					{@const at = geometry.exitLabel}
-					<!-- ONE label, and only ever on the solid purple seal: `exitLabel` is
-					     null unless the door Rust named is a seal this shape classified
-					     `suggested`. -->
-					<p
-						class="exit"
-						class:from-right={at.side === 'right'}
-						style="{at.side}:{at.inset}%;top:{at.top}%;max-width:{at.width}%"
-					>
-						{exit.name}
-					</p>
+			<div
+				class="settled"
+				class:fit={showReason}
+				style:--settled-height={settledHeight === undefined ? undefined : `${settledHeight}px`}
+			>
+				{#if room}
+					<p class="room">{room}</p>
 				{/if}
-				<svg
-					class="shape"
-					viewBox={geometry.viewBox}
-					style="aspect-ratio:{geometry.aspectRatio}"
-					role="img"
-					aria-label="the room's doors"
-				>
-					<polygon
-						class="outline"
-						points={geometry.outline}
-						vector-effect="non-scaling-stroke"
-					/>
-					{#each drawn as seal (seal.edge)}
-						<circle
-							class="seal {seal.state} {seal.kind}"
-							cx={seal.x}
-							cy={seal.y}
-							r={seal.radius}
+				<!-- The positioning context for the exit label, and nothing else. The label
+				     is pinned INSIDE the shape's own box so it moves with the seal at any
+				     widget size and costs the widget no height — see `ExitLabelPlacement`,
+				     which is the whole of why it cannot leave the footprint. -->
+				<div class="stage" style:--shape-ratio={geometry.aspectRatio}>
+					{#if exit && geometry.exitLabel}
+						{@const at = geometry.exitLabel}
+						<!-- ONE label, and only ever on the solid purple seal: `exitLabel` is
+						     null unless the door Rust named is a seal this shape classified
+						     `suggested`. -->
+						<p
+							class="exit"
+							class:from-right={at.side === 'right'}
+							style="{at.side}:{at.inset}%;top:{at.top}%;max-width:{at.width}%"
+						>
+							{exit.name}
+						</p>
+					{/if}
+					<svg
+						class="shape"
+						viewBox={geometry.viewBox}
+						style="aspect-ratio:{geometry.aspectRatio}"
+						role="img"
+						aria-label="the room's doors"
+					>
+						<polygon
+							class="outline"
+							points={geometry.outline}
 							vector-effect="non-scaling-stroke"
-						>
-							<title>{seal.edge} — {EDGE_STATE_LABEL[seal.state]}</title>
-						</circle>
-					{/each}
-					{#each glyphs as mark, i (i)}
-						<!-- Drawn twice: a dark stroke underneath so the cyan reads over the
-						     game's own gold and dark-red panel art, then the glyph itself.
-						     Both are non-scaling, so the widget can be dragged to any size
-						     and the mark keeps the weight it was designed at. The whole
-						     group fades for the block nobody chose, so the halo fades with
-						     it and the faint mark keeps its own separation from the art. -->
-						<g
-							class="glyph"
-							class:faint={!mark.chosen}
-							transform="translate({mark.position.x} {mark.position.y})"
-						>
-							<path class="kill-shadow" d={GLYPH[mark.kind]} vector-effect="non-scaling-stroke" />
-							<path class="kill" d={GLYPH[mark.kind]} vector-effect="non-scaling-stroke">
-								<title
-									>{mark.chosen
-										? `kill the ${mark.kind} architect`
-										: `the ${mark.kind} block, not chosen`}</title
-								>
-							</path>
-						</g>
-					{/each}
-				</svg>
+						/>
+						{#each drawn as seal (seal.edge)}
+							<circle
+								class="seal {seal.state} {seal.kind}"
+								cx={seal.x}
+								cy={seal.y}
+								r={seal.radius}
+								vector-effect="non-scaling-stroke"
+							>
+								<title>{seal.edge} — {EDGE_STATE_LABEL[seal.state]}</title>
+							</circle>
+						{/each}
+						{#each glyphs as mark, i (i)}
+							<!-- Drawn twice: a dark stroke underneath so the cyan reads over the
+							     game's own gold and dark-red panel art, then the glyph itself.
+							     Both are non-scaling, so the widget can be dragged to any size
+							     and the mark keeps the weight it was designed at. The whole
+							     group fades for the block nobody chose, so the halo fades with
+							     it and the faint mark keeps its own separation from the art. -->
+							<g
+								class="glyph"
+								class:faint={!mark.chosen}
+								transform="translate({mark.position.x} {mark.position.y})"
+							>
+								<path class="kill-shadow" d={GLYPH[mark.kind]} vector-effect="non-scaling-stroke" />
+								<path class="kill" d={GLYPH[mark.kind]} vector-effect="non-scaling-stroke">
+									<title
+										>{mark.chosen
+											? `kill the ${mark.kind} architect`
+											: `the ${mark.kind} block, not chosen`}</title
+									>
+								</path>
+							</g>
+						{/each}
+					</svg>
+				</div>
+				{#if showReason}
+					<p class="reason">{doorReason}</p>
+				{/if}
+				{#if warning}
+					<!-- Never dropped to make the widget smaller: it is the one line that
+					     says the shape above it may be wrong, and it is on the only surface
+					     still up once the player is inside the room. -->
+					<p class="warn">{warning}</p>
+				{/if}
 			</div>
-			{#if warning}
-				<!-- Never dropped to make the widget smaller: it is the one line that
-				     says the shape above it may be wrong, and it is on the only surface
-				     still up once the player is inside the room. -->
-				<p class="warn">{warning}</p>
-			{/if}
 		{/if}
 		{#if reading}
 			<!-- The merc strip's pulse line, and LAST in the column on purpose:
@@ -260,9 +274,11 @@
 
 <style>
 	.panel {
-		padding: 6px 8px;
+		--frame-padding-y: 6px;
+		--frame-border: 1px;
+		padding: var(--frame-padding-y) 8px;
 		background: rgb(15 17 23 / 82%);
-		border: 1px solid var(--color-lab-border);
+		border: var(--frame-border) solid var(--color-lab-border);
 		border-radius: 6px;
 		color: var(--color-lab-text);
 	}
@@ -276,6 +292,33 @@
 		   shipped width as a max-width until the user resizes it, and a fixed
 		   number here would ignore that resize. */
 		width: 100%;
+	}
+
+	.settled {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 2px;
+		width: 100%;
+	}
+
+	/* doorDefaultPlacement clears this envelope for the settled content (ADR-019). */
+	.settled.fit {
+		height: calc(var(--settled-height) - 2 * (var(--frame-padding-y) + var(--frame-border)));
+	}
+
+	.fit .stage {
+		display: flex;
+		align-items: center;
+		flex: 1 1 0;
+		min-height: 0;
+		width: auto;
+		max-width: 100%;
+		aspect-ratio: var(--shape-ratio);
+	}
+
+	.fit p {
+		flex-shrink: 0;
 	}
 
 	.room {
@@ -411,13 +454,22 @@
 		stroke-linejoin: round;
 	}
 
+	.warn,
+	.reason {
+		font-size: 11px;
+		line-height: 1.3;
+		text-align: center;
+	}
+
 	/* The same yellow the unread plate uses — one colour for "this is not
 	   settled" across every temple surface. */
 	.warn {
-		font-size: 11px;
-		line-height: 1.3;
 		color: var(--color-lab-yellow);
-		text-align: center;
+	}
+
+	.reason {
+		width: 100%;
+		color: var(--color-lab-text-secondary);
 	}
 
 	/* The `reading…` line (POE-276) — the merc strip's `.status` / `.dot`,
@@ -426,8 +478,7 @@
 	   instruction; the dot is what says "alive".
 
 	   In flow at the foot of the column, so it cannot move or resize the shape
-	   above it: the stage's size is the widget width times the shape's aspect
-	   ratio and nothing else. What it does add, while it is drawn, is one line
+	   above it: it sits outside the settled column. What it does add is one line
 	   to the bottom of the box. That is only while the status is `reading`, and
 	   `run::full_read` publishes `reading` after the grab its read works from and
 	   replaces it with the result before the loop sleeps for the next grab — so

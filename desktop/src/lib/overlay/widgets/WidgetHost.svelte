@@ -91,7 +91,7 @@
 		 * INSIDE the snippet, and uses this flag to draw a placeholder instead of
 		 * nothing while the user is arranging widgets.
 		 */
-		content: Snippet<[WidgetSpec, boolean]>;
+		content: Snippet<[WidgetSpec, boolean, number?]>;
 		/**
 		 * What each GAME-ANCHORED widget draws (POE-244), called once per
 		 * anchored entry the registry declares for this module.
@@ -787,7 +787,7 @@
 			onpointerup={configMode ? handlePointerUp : undefined}
 			onpointercancel={configMode ? handlePointerUp : undefined}
 		>
-			{@render content(entry.spec, configMode)}
+			{@render content(entry.spec, configMode, entry.placement.height ?? undefined)}
 			{#if configMode}
 				<span class="widget-name">{entry.spec.label}</span>
 			{/if}

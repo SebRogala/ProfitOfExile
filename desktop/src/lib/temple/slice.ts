@@ -579,6 +579,8 @@ export interface AdviceView {
 	 *  OPTIONAL on the wire for the reason `secondaryDoor` is;
 	 *  `recommendedExit()` in `view.ts` coerces `undefined` to null. */
 	recommendedExit?: ExitLabelView | null;
+	/** Rust's explanation for the top recommendation opening no door. */
+	doorReason?: string | null;
 	/** `"continue"` or `"leaveMap"` — R5's verdict for the top recommendation.
 	 *  Note the camelCase: `MapAction` is projected through a hand-written
 	 *  `match`, not through `rename_all`, so this one string is NOT snake_case
