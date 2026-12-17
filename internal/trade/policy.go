@@ -16,18 +16,18 @@ import (
 var policyJSON []byte
 
 type tradePolicy struct {
-	NormalMinSellers       int32 `json:"normalMinSellers"`
-	ConcentratedMinSellers int32 `json:"concentratedMinSellers"`
-	MonopolyMinTopListings int32 `json:"monopolyMinTopListings"`
+	NormalMinSellers       int32
+	ConcentratedMinSellers int32
+	MonopolyMinTopListings int32
 	MonopolyShare          struct {
-		Numerator   int32 `json:"numerator"`
-		Denominator int32 `json:"denominator"`
-	} `json:"monopolyShare"`
-	FreshBelowHours     int32   `json:"freshBelowHours"`
-	AgingBelowHours     int32   `json:"agingBelowHours"`
-	OutlierMedianFactor float64 `json:"outlierMedianFactor"`
-	LevelPinnedFrom     int32   `json:"levelPinnedFrom"`
-	QualityPinnedAt     int32   `json:"qualityPinnedAt"`
+		Numerator   int32
+		Denominator int32
+	}
+	FreshBelowHours     int32
+	AgingBelowHours     int32
+	OutlierMedianFactor float64
+	LevelPinnedFrom     int32
+	QualityPinnedAt     int32
 	folds               *strings.Replacer
 }
 
@@ -40,22 +40,32 @@ var policy = func() tradePolicy {
 }()
 
 func parsePolicy(data []byte) (tradePolicy, error) {
-	var document struct {
-		tradePolicy
-		DiacriticFolds [][]string `json:"diacriticFolds"`
-	}
+	var p tradePolicy
+	var shareJSON json.RawMessage
+	var pairs [][]string
 	if !utf8.Valid(data) {
-		return tradePolicy{}, fmt.Errorf("policy must be valid UTF-8")
+		return p, fmt.Errorf("policy must be valid UTF-8")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&document); err != nil {
-		return tradePolicy{}, err
+	if err := decodePolicyFields(data, map[string]any{
+		"normalMinSellers":       &p.NormalMinSellers,
+		"concentratedMinSellers": &p.ConcentratedMinSellers,
+		"monopolyMinTopListings": &p.MonopolyMinTopListings,
+		"monopolyShare":          &shareJSON,
+		"freshBelowHours":        &p.FreshBelowHours,
+		"agingBelowHours":        &p.AgingBelowHours,
+		"outlierMedianFactor":    &p.OutlierMedianFactor,
+		"levelPinnedFrom":        &p.LevelPinnedFrom,
+		"qualityPinnedAt":        &p.QualityPinnedAt,
+		"diacriticFolds":         &pairs,
+	}); err != nil {
+		return p, err
 	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return tradePolicy{}, fmt.Errorf("extra data after policy object")
+	if err := decodePolicyFields(shareJSON, map[string]any{
+		"numerator":   &p.MonopolyShare.Numerator,
+		"denominator": &p.MonopolyShare.Denominator,
+	}); err != nil {
+		return p, fmt.Errorf("monopolyShare: %w", err)
 	}
-	p := document.tradePolicy
 	if p.ConcentratedMinSellers <= 0 || p.NormalMinSellers <= p.ConcentratedMinSellers {
 		return p, fmt.Errorf("seller thresholds must be positive and increasing")
 	}
@@ -73,12 +83,12 @@ func parsePolicy(data []byte) (tradePolicy, error) {
 	if p.LevelPinnedFrom <= 0 || p.QualityPinnedAt <= 0 {
 		return p, fmt.Errorf("market pins must be positive")
 	}
-	if len(document.DiacriticFolds) == 0 {
+	if len(pairs) == 0 {
 		return p, fmt.Errorf("diacriticFolds must contain at least one pair")
 	}
-	folds := make([]string, 0, 2*len(document.DiacriticFolds))
-	seen := make(map[string]bool, len(document.DiacriticFolds))
-	for _, pair := range document.DiacriticFolds {
+	folds := make([]string, 0, 2*len(pairs))
+	seen := make(map[string]bool, len(pairs))
+	for _, pair := range pairs {
 		if len(pair) != 2 || utf8.RuneCountInString(pair[0]) != 1 || utf8.RuneCountInString(pair[1]) != 1 {
 			return p, fmt.Errorf("diacritic fold must be a pair of single characters")
 		}
@@ -90,6 +100,43 @@ func parsePolicy(data []byte) (tradePolicy, error) {
 	}
 	p.folds = strings.NewReplacer(folds...)
 	return p, nil
+}
+
+// Decode field names exactly once. Go's struct decoder also accepts alternate
+// casing and repeated keys, which the desktop policy decoder rejects.
+func decodePolicyFields(data []byte, fields map[string]any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if opening, err := decoder.Token(); err != nil || opening != json.Delim('{') {
+		return fmt.Errorf("expected a policy object")
+	}
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		name, ok := token.(string)
+		if !ok {
+			return fmt.Errorf("expected a policy field name")
+		}
+		field, found := fields[name]
+		if !found {
+			return fmt.Errorf("unknown or repeated policy field %q", name)
+		}
+		if err := decoder.Decode(field); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		delete(fields, name)
+	}
+	if _, err := decoder.Token(); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return fmt.Errorf("extra data after policy object")
+	}
+	if len(fields) != 0 {
+		return fmt.Errorf("policy object is missing %d required fields", len(fields))
+	}
+	return nil
 }
 
 func (p tradePolicy) pinsLevel(level int) bool {
