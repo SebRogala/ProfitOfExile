@@ -37,6 +37,17 @@
 		return best;
 	}
 
+	function formatLocalHour(hour: number, nextOccurrence = false): string {
+		const date = new Date(now);
+		date.setUTCHours(hour, 0, 0, 0);
+		const currentHour = now.getUTCHours();
+		const hourHasPassed = hour < currentHour || (hour === currentHour && now.getUTCMinutes() > 0);
+		if (nextOccurrence && hourHasPassed) {
+			date.setUTCDate(date.getUTCDate() + 1);
+		}
+		return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+	}
+
 	const temporalLabels: Record<string, string> = {
 		none: 'None',
 		hourly: 'Hourly',
@@ -130,14 +141,14 @@
 									<div class="off-timer">
 										<span class="off-timer-label">Buy in</span>
 										<span class="off-timer-val off-cheap-val">{timeUntilUTCHour(cheapNext.hour)}</span>
-										<span class="off-timer-at">{String(cheapNext.hour).padStart(2, '0')}:00 ~{formatPrice(cheapNext.median)}</span>
+										<span class="off-timer-at">{formatLocalHour(cheapNext.hour, true)} ~{formatPrice(cheapNext.median)}</span>
 									</div>
 								{/if}
 								{#if expNext}
 									<div class="off-timer">
 										<span class="off-timer-label">Sell in</span>
 										<span class="off-timer-val off-exp-val">{timeUntilUTCHour(expNext.hour)}</span>
-										<span class="off-timer-at">{String(expNext.hour).padStart(2, '0')}:00 ~{formatPrice(expNext.median)}</span>
+										<span class="off-timer-at">{formatLocalHour(expNext.hour, true)} ~{formatPrice(expNext.median)}</span>
 									</div>
 								{/if}
 							</div>
@@ -154,7 +165,7 @@
 								<div class="off-detail-col">
 									<span class="off-detail-label">Cheap hours</span>
 									{#each off.cheapHours as h}
-										<span class="off-hour off-cheap-text">{String(h.hour).padStart(2, '0')}:00 <span class="off-median">~{formatPrice(h.median)}</span></span>
+										<span class="off-hour off-cheap-text">{formatLocalHour(h.hour)} <span class="off-median">~{formatPrice(h.median)}</span></span>
 									{/each}
 								</div>
 							{/if}
@@ -162,7 +173,7 @@
 								<div class="off-detail-col">
 									<span class="off-detail-label">Expensive hours</span>
 									{#each off.expensiveHours as h}
-										<span class="off-hour off-exp-text">{String(h.hour).padStart(2, '0')}:00 <span class="off-median">~{formatPrice(h.median)}</span></span>
+										<span class="off-hour off-exp-text">{formatLocalHour(h.hour)} <span class="off-median">~{formatPrice(h.median)}</span></span>
 									{/each}
 								</div>
 							{/if}

@@ -141,31 +141,32 @@
 		return points.length > 1 ? points.join(' ') : '';
 	});
 
-	// X-axis labels every 3 hours.
+	// X-axis labels start at the first whole local hour, then follow a 3-hour grid.
 	let xLabels = $derived.by(() => {
 		if (data.length < 2) return [];
 		const labels: { x: number; text: string; bold: boolean }[] = [];
 		let lastX = -Infinity;
 		const endMs = firstMs + totalRangeMs;
-		const startDt = new Date(firstMs);
-		startDt.setUTCMinutes(0, 0, 0);
-		let h = startDt.getUTCHours();
-		h = Math.ceil(h / 3) * 3;
-		startDt.setUTCHours(h);
-		let t = startDt.getTime();
-		while (t <= endMs) {
-			const px = xFromMs(t);
-			if (px >= PAD_LEFT && (px - lastX) > 36) {
-				const dt = new Date(t);
-				const hour = dt.getUTCHours();
+		const dt = new Date(firstMs);
+		let elapsedInHour = dt.getMinutes() * 60000 + dt.getSeconds() * 1000 + dt.getMilliseconds();
+		while (elapsedInHour > 0) {
+			dt.setTime(dt.getTime() + 3600000 - elapsedInHour);
+			elapsedInHour = dt.getMinutes() * 60000;
+		}
+		const firstTickMs = dt.getTime();
+		while (dt.getTime() <= endMs) {
+			const hour = dt.getHours();
+			const onGrid = dt.getTime() === firstTickMs || (hour % 3 === 0 && dt.getMinutes() === 0);
+			const px = xFromMs(dt.getTime());
+			if (onGrid && px >= PAD_LEFT && (px - lastX) > 36) {
 				const isDayBoundary = hour === 0;
 				const text = isDayBoundary
-					? dt.toLocaleDateString(undefined, { weekday: 'short', timeZone: 'UTC' })
+					? dt.toLocaleDateString(undefined, { weekday: 'short' })
 					: `${String(hour).padStart(2, '0')}:00`;
 				labels.push({ x: px, text, bold: isDayBoundary });
 				lastX = px;
 			}
-			t += 3 * 3600000;
+			dt.setHours(hour + 3 - hour % 3, 0, 0, 0);
 		}
 		return labels;
 	});
