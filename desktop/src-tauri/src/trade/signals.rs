@@ -6,12 +6,12 @@ use super::url::trade_search_url;
 // Trade price definition: docs/TRADE-LIFECYCLE.md#trade-price-definition.
 const TRADE_PRICE_LISTING_COUNT: usize = 3;
 
-/// Normalize a listing price to chaos using the divine exchange rate.
-pub fn normalize_to_chaos(price: f64, currency: &str, divine_rate: f64) -> f64 {
-    if currency == "divine" && divine_rate > 0.0 {
-        (price * divine_rate * 10.0).round() / 10.0
-    } else {
-        price
+/// Convert a listing price to chaos using the rule in Go's resolve.ChaosOf.
+fn normalize_to_chaos(price: f64, currency: &str, divine_rate: f64) -> Option<f64> {
+    match currency {
+        "chaos" => Some(price),
+        "divine" if divine_rate > 0.0 => Some((price * divine_rate * 10.0).round() / 10.0),
+        _ => None,
     }
 }
 
@@ -23,15 +23,24 @@ pub fn build_result(
     league: &str,
     query_id: &str,
     total: i32,
-    mut listings: Vec<TradeListingDetail>,
+    listings: Vec<TradeListingDetail>,
     sellers: SellerCounts,
     divine_rate: f64,
 ) -> TradeLookupResult {
-    for l in &mut listings {
-        l.chaos_price = normalize_to_chaos(l.price, &l.currency, divine_rate);
-    }
-
-    listings.sort_by(|a, b| a.chaos_price.total_cmp(&b.chaos_price));
+    let mut priced_listings: Vec<_> = listings
+        .into_iter()
+        .map(|mut listing| {
+            let chaos = normalize_to_chaos(listing.price, &listing.currency, divine_rate);
+            listing.chaos_price = chaos.unwrap_or(0.0);
+            (listing, chaos)
+        })
+        .collect();
+    // Display order and staleness retain the native-price fallback.
+    priced_listings.sort_by(|(a, a_price), (b, b_price)| {
+        a_price.unwrap_or(a.price).total_cmp(&b_price.unwrap_or(b.price))
+    });
+    let chaos: Vec<_> = priced_listings.iter().filter_map(|(_, price)| *price).collect();
+    let listings: Vec<_> = priced_listings.into_iter().map(|(listing, _)| listing).collect();
 
     let trade_url = if !query_id.is_empty() && !league.is_empty() {
         format!("{}/{}", trade_search_url(league), query_id)
@@ -39,21 +48,11 @@ pub fn build_result(
         String::new()
     };
 
-    let (price_floor, price_ceiling, price_spread, median) = if !listings.is_empty() {
-        let chaos: Vec<f64> = listings.iter().map(|l| l.chaos_price).collect();
-        let floor = floor_chaos_price(&chaos);
-        let ceiling = chaos.iter().copied().fold(0.0f64, f64::max);
-        (floor, ceiling, ceiling - floor, median_chaos_price(&chaos))
-    } else {
-        (0.0, 0.0, 0.0, 0.0)
-    };
-
-    let cheapest: Vec<f64> = listings.iter()
-        .take(TRADE_PRICE_LISTING_COUNT)
-        .map(|l| l.chaos_price)
-        .collect();
-    let median_top3 = median_chaos_price(&cheapest);
-    let signals = compute_signals(&listings, sellers);
+    let price_floor = floor_chaos_price(&chaos);
+    let price_ceiling = chaos.iter().copied().fold(0.0f64, f64::max);
+    let median = median_chaos_price(&chaos);
+    let median_top3 = median_chaos_price(&chaos[..chaos.len().min(TRADE_PRICE_LISTING_COUNT)]);
+    let signals = compute_signals_with_prices(&listings, sellers, &chaos);
 
     TradeLookupResult {
         gem: gem.to_string(),
@@ -62,7 +61,7 @@ pub fn build_result(
         total,
         price_floor,
         price_ceiling,
-        price_spread,
+        price_spread: price_ceiling - price_floor,
         median_top10: median,
         median_top3,
         listings,
@@ -94,7 +93,11 @@ fn classify_seller_concentration(listing_count: i32, sellers: SellerCounts) -> S
 /// Compute market health signals from the top listings and the seller counts
 /// among them (seller names are never kept).
 /// Mirrors Go's ComputeSignals in types.go.
-pub fn compute_signals(listings: &[TradeListingDetail], sellers: SellerCounts) -> TradeSignals {
+fn compute_signals_with_prices(
+    listings: &[TradeListingDetail],
+    sellers: SellerCounts,
+    chaos: &[f64],
+) -> TradeSignals {
     if listings.is_empty() {
         return TradeSignals::default();
     }
@@ -108,9 +111,7 @@ pub fn compute_signals(listings: &[TradeListingDetail], sellers: SellerCounts) -
         _ => CheapestStaleness::Stale,
     };
 
-    let chaos: Vec<f64> = listings.iter().map(|l| l.chaos_price).collect();
-    let median = median_chaos_price(&chaos);
-    let outlier = listings[0].chaos_price < median * 0.5;
+    let outlier = !chaos.is_empty() && floor_chaos_price(chaos) < median_chaos_price(chaos) * 0.5;
 
     TradeSignals {
         seller_concentration: concentration,
@@ -119,6 +120,13 @@ pub fn compute_signals(listings: &[TradeListingDetail], sellers: SellerCounts) -
         unique_accounts: sellers.unique,
         top_seller_listings: sellers.top_listings,
     }
+}
+
+// The shared signal vectors supply already-converted prices.
+#[cfg(test)]
+fn compute_signals(listings: &[TradeListingDetail], sellers: SellerCounts) -> TradeSignals {
+    let chaos: Vec<_> = listings.iter().map(|listing| listing.chaos_price).collect();
+    compute_signals_with_prices(listings, sellers, &chaos)
 }
 
 /// Median of a set of chaos prices. Takes bare prices rather than listings so
@@ -140,9 +148,7 @@ pub(crate) fn median_chaos_price(prices: &[f64]) -> f64 {
 
 /// Cheapest of a set of chaos prices, or 0.0 when there are none.
 ///
-/// Ordered with `total_cmp`, the same total order the listing sort in
-/// `build_result` uses, so the floor is the first row of the rendered table
-/// whether the caller pre-sorted or not.
+/// Ordered with `total_cmp`, like the eligible rows in `build_result`.
 pub(crate) fn floor_chaos_price(prices: &[f64]) -> f64 {
     prices
         .iter()
