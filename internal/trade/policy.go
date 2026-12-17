@@ -92,6 +92,9 @@ func parsePolicy(data []byte) (tradePolicy, error) {
 		if len(pair) != 2 || utf8.RuneCountInString(pair[0]) != 1 || utf8.RuneCountInString(pair[1]) != 1 {
 			return p, fmt.Errorf("diacritic fold must be a pair of single characters")
 		}
+		if pair[0] == string(utf8.RuneError) || pair[1] == string(utf8.RuneError) {
+			return p, fmt.Errorf("diacritic fold must not contain a replacement character")
+		}
 		if seen[pair[0]] {
 			return p, fmt.Errorf("duplicate diacritic fold for %q", pair[0])
 		}
