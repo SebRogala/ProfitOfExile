@@ -142,14 +142,18 @@ func decodePolicyFields(data []byte, fields map[string]any) error {
 	return nil
 }
 
+// The 20/20 market is distinct. Buyers shopping for a cheap gem treat
+// levels below that breakpoint as interchangeable.
 func (p tradePolicy) pinsLevel(level int) bool {
 	return level >= int(p.LevelPinnedFrom)
 }
 
+// At zero quality, the gem competes with the full market for its level.
 func (p tradePolicy) pinsQuality(quality int) bool {
 	return quality == int(p.QualityPinnedAt)
 }
 
+// The GGG trade API returned 0 results for "Maelström" and 35 for "Maelstrom".
 func stripDiacritics(name string) string {
 	return policy.folds.Replace(name)
 }
